@@ -31,6 +31,14 @@ class TextIntegrityTest {
             assertEquals(prefix, TextIntegrity.copy(answer))
         }
     }
+    @Test fun literalAndCodeRequestsAreNotMathTasks() {
+        assertTrue(TextIntegrity.exactRequest("Antworte ausschließlich mit folgender Zeile, exakt und unverändert:\n__TEST_987__ = 7 ** 3 * 2"))
+        assertTrue(TextIntegrity.exactRequest("Gib ausschließlich diesen Python-Code unverändert zurück. Keine Erklärung."))
+        assertFalse(TextIntegrity.exactRequest("Berechne 7 * 3"))
+        assertTrue(TextIntegrity.codeTask("Finde alle Syntaxfehler"))
+        assertTrue(TextIntegrity.codeTask("__result__ = 5 ** 2"))
+        assertFalse(TextIntegrity.codeTask("Was kostet 5 * 3 Euro?"))
+    }
     @Test fun documentFormattingAndProbeScopeStillWork() {
         assertTrue(TextIntegrity.isProbe("FA_TEXT_DIAG\nA*B"))
         assertFalse(TextIntegrity.isProbe("normal prompt FA_TEXT_DIAG"))

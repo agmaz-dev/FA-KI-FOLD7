@@ -118,7 +118,7 @@ class LocalEngine(context: Context) {
      */
     fun chat(
         key: String, system: String, earlier: List<Turn>, question: String, questionId: String, answerId: String, temperature: Double? = null,
-        topK: Int = 0, topP: Float = 0f, imagePaths: List<String> = emptyList(),
+        topK: Int = 0, topP: Float = 0f, imagePaths: List<String> = emptyList(), fresh: Boolean = false, isolated: Boolean = false,
     ): Flow<String> = flow {
         samplerTopK = topK; samplerTopP = topP
         val e = engine ?: throw IllegalStateException("Modell ist nicht geladen.")
@@ -129,9 +129,9 @@ class LocalEngine(context: Context) {
         fun send(c: Conversation): Flow<Message> = if (contents == null) c.sendMessageAsync(question) else c.sendMessageAsync(contents)
         // Reuse the open conversation only while everything still fits into the model's context.
         val probe = de.foldki.app.data.TextTrace.active(answerId)
-        val reuse = imagePaths.isEmpty() && !probe && kept != null && keptKey == key && keptSystem == system && keptTemp == temperature && keptIds == ids && keptTurns < MAX_KEPT_TURNS &&
+        val reuse = imagePaths.isEmpty() && !fresh && !isolated && !probe && kept != null && keptKey == key && keptSystem == system && keptTemp == temperature && keptIds == ids && keptTurns < MAX_KEPT_TURNS &&
             system.length + keptChars + question.length <= budget
-        var conv = if (reuse) kept!! else open(e, system, if (probe) emptyList() else earlier, budget - system.length - question.length, temperature)
+        var conv = if (reuse) kept!! else open(e, system, if (probe || isolated) emptyList() else earlier, budget - system.length - question.length, temperature)
             .also { kept = it; keptKey = key; keptSystem = system; keptTemp = temperature; keptTurns = 0 }
         keptIds = emptyList() // only valid again after a complete answer
         val sb = StringBuilder()
@@ -157,7 +157,7 @@ class LocalEngine(context: Context) {
             keptChars += question.length + sb.length
         } finally {
             if (probe) de.foldki.app.data.TextTrace.stage(answerId, "04 SDK_CONTENT_TEXT_JOINED", sb.toString())
-            if (!done || probe) { if (!done) runCatching { conv.cancelProcess() }; dropKept() }
+            if (!done || probe || isolated) { if (!done) runCatching { conv.cancelProcess() }; dropKept() }
         }
     }.flowOn(Dispatchers.Default)
 

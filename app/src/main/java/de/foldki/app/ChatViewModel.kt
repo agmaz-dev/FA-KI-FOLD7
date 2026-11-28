@@ -954,7 +954,9 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         // „Länge“: letters and documents are always written in full; else the model is told the length and ends the sentence.
         val docTask = LETTER_WORDS.containsMatchIn(prompt) || DOC_WORDS.containsMatchIn(prompt)
         val diagnostic = de.foldki.app.ai.TextIntegrity.isProbe(prompt) && !(_ui.value.current?.incognito ?: _ui.value.incognito)
-        val answerLimit = if (noLimit || docTask || diagnostic) 0 else settings.answerLength.tokens
+        val exact = de.foldki.app.ai.TextIntegrity.exactRequest(prompt)
+        val codeTask = de.foldki.app.ai.TextIntegrity.codeTask(prompt)
+        val answerLimit = if (noLimit || docTask || diagnostic || exact) 0 else settings.answerLength.tokens
         val lengthHint = when {
             voice && !docTask -> "Das ist ein Gespräch mit Sprache: antworte kurz in 1 bis 3 Sätzen, wie gesprochen, ohne Listen, Tabellen oder Markdown."
             answerLimit in 1..500 -> "Antworte kurz: höchstens etwa 200 Wörter. Beende immer den letzten Satz."
@@ -968,7 +970,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         // Anruf-Modus: no thinking – the answer should start at once.
         val params = if (voice && !docTask) params0.copy(think = "off") else params0
         val baseTemp: Double? = if (params.temperature >= 0f) params.temperature.toDouble() else settings.creativity.temperature
-        val temp: Double? = if (docTask) minOf(baseTemp ?: 0.3, 0.3) else baseTemp
+        val temp: Double? = if (exact || diagnostic) 0.1 else if (docTask || codeTask) minOf(baseTemp ?: 0.3, 0.3) else baseTemp
         val engineMax = when {
             answerLimit > 0 -> (answerLimit * 3 / 2 + de.foldki.app.ai.GgufEngine.THINK_BUDGET).coerceAtMost(de.foldki.app.ai.GgufEngine.MAX_ANSWER_TOKENS)
             params.maxTokens > 0 && !docTask -> params.maxTokens
@@ -976,7 +978,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         }
         val ghLikely = settings.githubEnabled && settings.githubToken.isNotBlank() && GITHUB_WORDS.containsMatchIn(prompt)
         // Ab 4.9: no internet search for greetings, letters, documents, attached files, GitHub/tool tasks or empty follow-ups.
-        val web = !diagnostic && _ui.value.webSearch && wantsWeb(prompt, docTask, pendingFiles.isNotEmpty(), ghLikely)
+        val web = !diagnostic && !exact && _ui.value.webSearch && wantsWeb(prompt, docTask, pendingFiles.isNotEmpty(), ghLikely)
         val useNano = act == Settings.NANO
         val modelName = _ui.value.activeName
         val engine = if (useNano) Engine.NANO else Engine.GEMMA
@@ -1017,18 +1019,21 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             try {
                 if (letters) analyzeDocs(conv.id, history.flatMap { it.attachments })
                 val history = _ui.value.conversations.firstOrNull { it.id == conv.id }?.messages?.dropLast(1) ?: history
-                val calcHint = if (diagnostic || de.foldki.app.ai.CodeText.hasCode(prompt)) "" else de.foldki.app.ai.Calc.hint(prompt)
-                val system = (if (useNano) nanoSystem(conv.instruction, lengthHint) else systemWithContext(conv.instruction, lengthHint)) +
-                    (if (calcHint.isBlank()) "" else "\n\n" + calcHint)
+                val calcHint = if (diagnostic || exact || codeTask) "" else de.foldki.app.ai.Calc.hint(prompt)
+                val system = when {
+                    exact || diagnostic -> "Befolge die aktuelle Anweisung. Bei wörtlicher Wiedergabe jedes Zeichen unverändert lassen. Nicht rechnen, erklären oder ergänzen, wenn nur Wiedergabe verlangt ist."
+                    codeTask -> listOf(systemFor(conv.instruction), "Bearbeite die aktuelle Programmieraufgabe vollständig. Beachte alle Anforderungen. Code und Operatoren unverändert darstellen. Keine Ausführung behaupten, wenn sie nicht stattgefunden hat. Keine unaufgeforderten PDF-Angebote.").filter { it.isNotBlank() }.joinToString("\n\n")
+                    else -> (if (useNano) nanoSystem(conv.instruction, lengthHint) else systemWithContext(conv.instruction, lengthHint)) + (if (calcHint.isBlank()) "" else "\n\n" + calcHint)
+                }
                 logSystem = system
                 logHistory = history.size
                 val onHot: (String) -> Unit = { t -> editMessage(conv.id, botMsg.id) { it.copy(text = t) } }
                 val imageFiles = history.lastOrNull { it.role == Role.USER && it.attachments.any { a -> a.mime.startsWith("image/") } }?.attachments.orEmpty().filter { it.mime.startsWith("image/") && java.io.File(it.path).isFile }
                 val visionModel = !useNano && _ui.value.activeServer == null && !HfModels.isGguf(act) && Regex("gemma.*(e4b|e2b|3n)", RegexOption.IGNORE_CASE).containsMatchIn(act)
-                val visionImages = if (visionModel) imageFiles.takeLast(1).map { it.path } else emptyList()
+                val visionImages = if (visionModel && !exact && !diagnostic && (!codeTask || pendingFiles.any { it.mime.startsWith("image/") })) imageFiles.takeLast(1).map { it.path } else emptyList()
                 if (imageFiles.isNotEmpty() && !visionModel) notify("Dieses Modell erhält aktuell nur OCR-Text aus Bildern. Für Bildverständnis Gemma E4B/E2B wählen.")
-                val ghTask = visionImages.isEmpty() && !diagnostic && settings.githubEnabled && isGitHubTask(prompt, history)
-                val mcpTask = visionImages.isEmpty() && !diagnostic && mcpReady() && isMcpTask(prompt, history)
+                val ghTask = visionImages.isEmpty() && !exact && !diagnostic && settings.githubEnabled && isGitHubTask(prompt, history)
+                val mcpTask = visionImages.isEmpty() && !exact && !diagnostic && mcpReady() && isMcpTask(prompt, history)
                 if (ghTask || mcpTask) {
                     // Tools (GitHub, own MCP server) with every model except Gemini Nano: LiteRT, GGUF and the PC server.
                     if (useNano || act.isBlank()) {
@@ -1063,7 +1068,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                     finished = true
                     return@launch
                 }
-                if (!diagnostic && settings.githubToken.isBlank() && GITHUB_STRONG.containsMatchIn(prompt)) {
+                if (!exact && !diagnostic && settings.githubToken.isBlank() && GITHUB_STRONG.containsMatchIn(prompt)) {
                     editMessage(conv.id, botMsg.id) {
                         it.copy(text = "Für GitHub-Aufgaben trag bitte unter Einstellungen → GitHub deinen Token ein und tippe auf „Verbinden & prüfen“. " +
                             "Danach arbeitet das gewählte Modell auf dem Handy mit deinem GitHub – jede Änderung nur mit deiner Freigabe.")
@@ -1102,7 +1107,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                         else if (answerPieces >= answerLimit * 3 / 2) { stopNow = true; cutNow = true }
                     }
                     // Ab 4.9: loop guard – a model that writes the same block again and again is stopped.
-                    if (!stopNow && answerPieces > 0 && answerPieces % 30 == 0 && !de.foldki.app.ai.CodeText.hasCode(sp.answer) && repeats(sp.answer)) { stopNow = true; looped = true }
+                    if (!exact && !diagnostic && !stopNow && answerPieces > 0 && answerPieces % 30 == 0 && !de.foldki.app.ai.CodeText.hasCode(sp.answer) && repeats(sp.answer)) { stopNow = true; looped = true }
                     if (tAnswer == 0L && sp.answer.isNotBlank() && sp.thoughts.isNotEmpty()) tAnswer = System.currentTimeMillis()
                     if (sp.thinking != _ui.value.thinking) _ui.update { it.copy(thinking = sp.thinking) }
                     editMessage(conv.id, botMsg.id) { it.copy(text = sp.answer, thoughts = sp.thoughts) }
@@ -1158,7 +1163,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                             "Platz ${llm.inputBudgetChars} Zeichen · Anweisung ${system.length} · Frage ${question.length} · " +
                             "Verlauf ${earlier.size} Nachrichten (${earlier.sumOf { it.text.length }} Zeichen)",
                     )
-                    llm.chat(conv.id, system, earlier, question, last.id, botMsg.id, temp, params.topK, params.topP, imagePaths = visionImages)
+                    llm.chat(conv.id, system, earlier, question, last.id, botMsg.id, temp, params.topK, params.topP, imagePaths = visionImages, fresh = exact || codeTask, isolated = exact || diagnostic)
                         .let { f -> if (engineMax > 0) f.take(engineMax) else f }.takeWhile { !stopNow }.collect { onPiece(it) }
                 }
                 de.foldki.app.data.TextTrace.stage(botMsg.id, "05 STREAM_RAW_COMPLETE", raw.toString())
@@ -1166,7 +1171,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                 de.foldki.app.data.TextTrace.stage(botMsg.id, "06 THINK_PARSER_OUTPUT", end.answer)
                 val now = System.currentTimeMillis()
                 // Ab 4.9: the app checks the answer – sums recomputed, own data instead of placeholders, loops cut, sources.
-                val literalCode = diagnostic || de.foldki.app.ai.TextIntegrity.preserve(end.answer)
+                val literalCode = diagnostic || exact || codeTask || de.foldki.app.ai.TextIntegrity.preserve(end.answer)
                 var finalText = end.answer
                 if (!literalCode) {
                     finalText = appExtrasRemoved(finalText)
@@ -1183,7 +1188,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                 if (web && lastSources.isNotEmpty() && finalText.isNotBlank())
                     finalText += "\n\nQuellen:\n" + lastSources.take(5).joinToString("\n") { (t, u) -> "• $t – $u" }
                 de.foldki.app.data.TextTrace.stored(botMsg.id, finalText)
-                val claimsPdf = !diagnostic && settings.pdfEnabled && PDF_CLAIM.containsMatchIn(finalText)
+                val claimsPdf = !diagnostic && !exact && !codeTask && settings.pdfEnabled && PDF_CLAIM.containsMatchIn(finalText)
                 editMessage(conv.id, botMsg.id) {
                     it.copy(
                         text = finalText, thoughts = end.thoughts, firstMs = if (tFirst > 0) tFirst - t0 else 0,
