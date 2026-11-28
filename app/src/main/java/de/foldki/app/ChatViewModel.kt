@@ -1187,6 +1187,12 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                 )
                 if (web && lastSources.isNotEmpty() && finalText.isNotBlank())
                     finalText += "\n\nQuellen:\n" + lastSources.take(5).joinToString("\n") { (t, u) -> "• $t – $u" }
+                if (!exact && !diagnostic && !voice && de.foldki.app.ai.LocalCodeRunner.requested(prompt)) {
+                    de.foldki.app.ai.LocalCodeRunner.extract(finalText)?.let { source ->
+                        val actual = de.foldki.app.ai.LocalCodeRunner.run(app, source)
+                        finalText += "\n\n---\n**Lokale JavaScript-Prüfung (App, nicht Modell):**\n\n" + actual
+                    }
+                }
                 de.foldki.app.data.TextTrace.stored(botMsg.id, finalText)
                 val claimsPdf = !diagnostic && !exact && !codeTask && settings.pdfEnabled && PDF_CLAIM.containsMatchIn(finalText)
                 editMessage(conv.id, botMsg.id) {
