@@ -4,6 +4,8 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.CloudQueue
+import androidx.activity.result.IntentSenderRequest
 import androidx.compose.foundation.background
 import androidx.compose.ui.draw.clip
 import androidx.compose.material.icons.filled.Build
@@ -137,7 +139,7 @@ fun SettingsScreen(vm: ChatViewModel, ui: UiState, startPage: String? = null, on
         "nano" -> "Gemini Nano"; "models" -> "Modelle"; "hf" -> "Erkunden"; "claude" -> "Claude (online)"; "github" -> "GitHub"
         "sender" -> "Absender & Unterschrift"; "voice" -> "Stimme & Sprache"; "brief" -> "Tagesstart"
         "system" -> "Systemanweisung"; "memory" -> "Gedächtnis"; "report" -> "Fehlerbericht"
-        "server" -> "PC-Server"; "history" -> "Verlauf"; "saved" -> "Verlauf"; "s3" -> "S3-Sicherung"; "compute" -> "Rechnen auf"; "gpu" -> "GPU-Anteil"; "instructions" -> "Meine Anweisungen"; "tools" -> "Werkzeuge"; "mcp" -> "MCP-Werkzeuge"; "folders" -> "Ordner auf dem Handy"
+        "server" -> "PC-Server"; "history" -> "Verlauf"; "saved" -> "Verlauf"; "s3" -> "S3-Sicherung"; "compute" -> "Rechnen auf"; "gpu" -> "GPU-Anteil"; "instructions" -> "Meine Anweisungen"; "tools" -> "Werkzeuge"; "mcp" -> "MCP-Werkzeuge"; "folders" -> "Ordner auf dem Handy"; "drive" -> "Google Drive"
         "connections" -> "Verbindungen"
         else -> "Einstellungen"
     }
@@ -197,6 +199,7 @@ fun SettingsScreen(vm: ChatViewModel, ui: UiState, startPage: String? = null, on
                         "tools" -> ToolsPage(vm, ui, ghToken) { page = it }
                         "mcp" -> McpPage(vm)
                         "folders" -> FoldersPage(vm)
+                        "drive" -> DrivePage(vm)
                         "s3" -> S3Page(vm)
                         "compute" -> ComputePage(vm, ui)
                         "gpu" -> GpuPage(vm)
@@ -473,6 +476,13 @@ private fun ToolsPage(vm: ChatViewModel, ui: UiState, ghToken: String, open: (St
         val folderCount = vm.settings.sharedFolders.size
         SettingRow("Ordner auf dem Handy", if (folderCount == 0) "keine Ordner freigegeben" else "$folderCount freigegeben · nur lesen",
             leading = { Tile(Icons.Default.Folder, FK.T4) }, onClick = { open("folders") })
+        GroupDivider()
+        val driveStatus by vm.driveStatus.collectAsStateWithLifecycle()
+        var driveOn by remember { mutableStateOf(vm.settings.driveEnabled) }
+        SettingRow("Google Drive", if (driveOn) "lesen sofort · ändern mit Freigabe" else driveStatus,
+            leading = { Tile(Icons.Default.CloudQueue, FK.T2) }, onClick = { open("drive") }) {
+            FkToggle(driveOn, { on -> if (on && !vm.settings.driveEnabled) open("drive") else { driveOn = on; vm.setDriveEnabled(on) } })
+        }
     }
     SectionLabel("Erweitert")
     Group {
@@ -555,6 +565,35 @@ private fun ClaudePage(key: String, setKey: (String) -> Unit, model: String, set
             }
         }
     }
+}
+
+/** Ab 4.11.1: Google Drive – sign in with Google; reading at once, renaming/writing/moving only after approval. */
+@Composable
+private fun DrivePage(vm: ChatViewModel) {
+    val status by vm.driveStatus.collectAsStateWithLifecycle()
+    val consent = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { res -> vm.driveAuthResult(res.data) }
+    PageHeader(
+        Icons.Default.CloudQueue, FK.T2, status,
+        "Die KI sucht und liest in deinem Google Drive (PDF, Google Docs, Tabellen, Word, Fotos). Umbenennen, neue Dateien, " +
+            "Inhalt ersetzen, Verschieben und neue Ordner nur nach deiner Freigabe. Schreib z. B. „Such im Drive die Steuerbescheide“.",
+    )
+    Spacer(Modifier.height(14.dp))
+    FkButton(if (vm.settings.driveEnabled) "Erneut verbinden" else "Mit Google Drive verbinden") {
+        vm.connectDrive { pi -> runCatching { consent.launch(IntentSenderRequest.Builder(pi.intentSender).build()) } }
+    }
+    SectionLabel("Was darf Fold KI?")
+    Group {
+        SettingRow("Suchen und lesen", "sofort, ohne Nachfrage", leading = { Tile(Icons.Default.Visibility, FK.T3) }) { FkToggle(true, {}, enabled = false) }
+        GroupDivider()
+        SettingRow("Umbenennen, schreiben, verschieben", "immer mit deiner Freigabe", leading = { Tile(Icons.Default.Check, FK.T1) }) { FkToggle(true, {}, enabled = false) }
+        GroupDivider()
+        SettingRow("Löschen", "nicht möglich", leading = { Tile(Icons.Default.Close, FK.T5) }) { FkToggle(false, {}, enabled = false) }
+    }
+    Note(
+        "Einmalig nötig: Im eigenen Google-Cloud-Projekt die Drive-API einschalten und einen OAuth-Client vom Typ Android anlegen – " +
+            "Paket de.foldki.app, SHA-1 56:86:E3:CC:21:04:6D:C5:01:0B:63:10:A7:A4:0F:B6:27:D4:A8:96. Ohne das lehnt Google die Anmeldung ab.",
+        Modifier.padding(start = 14.dp, end = 14.dp, top = 12.dp),
+    )
 }
 
 /** Ab 4.11.1: folders on the phone the AI may search and read (Android folder picker, read only). */

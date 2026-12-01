@@ -144,6 +144,9 @@ dependencies {
     // GitHub access (OkHttp 5, binary compatible with the 4.x the Anthropic SDK was built against)
     implementation("com.squareup.okhttp3:okhttp:5.5.1")
 
+    // Google Drive (ab 4.11.1): sign-in/authorization with Google on the phone
+    implementation("com.google.android.gms:play-services-auth:22.0.0")
+
     // Fold/hinge position for the split view (on-device only)
     implementation("androidx.window:window:1.5.1")
 

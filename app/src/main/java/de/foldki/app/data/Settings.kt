@@ -172,6 +172,11 @@ class Settings(context: Context) {
         get() = runCatching { org.json.JSONArray(prefs.getString("shared_folders", "[]") ?: "[]").let { a -> (0 until a.length()).map { a.getString(it) } } }.getOrDefault(emptyList())
         set(v) = prefs.edit().putString("shared_folders", org.json.JSONArray(v.distinct()).toString()).apply()
 
+    /** Ab 4.11.1: Google Drive tools on/off (authorization itself is kept by Google Play services). */
+    var driveEnabled: Boolean
+        get() = prefs.getBoolean("drive_enabled", false)
+        set(v) = prefs.edit().putBoolean("drive_enabled", v).apply()
+
     /** MCP-Werkzeuge: one own tool server (Streamable HTTP), only on this device. */
     var mcpEnabled: Boolean
         get() = prefs.getBoolean("mcp_enabled", false)

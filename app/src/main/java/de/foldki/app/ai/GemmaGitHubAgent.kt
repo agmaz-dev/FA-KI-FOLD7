@@ -22,6 +22,7 @@ class GemmaGitHubAgent(
     private val mcpTools: List<McpClient.Tool> = emptyList(),
     private val mcpName: String = "",
     private val files: de.foldki.app.files.FolderTools? = null,
+    private val drive: de.foldki.app.files.DriveTools? = null,
 ) {
     private val tools: GitHubTools? = githubToken.takeIf { it.isNotBlank() }?.let { GitHubTools(GitHubApi(it)) }
 
@@ -30,7 +31,7 @@ class GemmaGitHubAgent(
         private const val RESULT_CHARS = 1500 // small models: keep each result short
 
         /** Instruction with the tool list; [github] = GitHub tools, [mcpTools] = tools of the own server. */
-        fun system(base: String, github: Boolean = true, mcpTools: List<McpClient.Tool> = emptyList(), mcpName: String = "", question: String = "", files: Boolean = false): String = buildString {
+        fun system(base: String, github: Boolean = true, mcpTools: List<McpClient.Tool> = emptyList(), mcpName: String = "", question: String = "", files: Boolean = false, drive: Boolean = false): String = buildString {
             if (base.isNotBlank()) append(base.trim().take(2400)).append("\n\n")
             append(
                 """
@@ -57,6 +58,11 @@ class GemmaGitHubAgent(
                 append("\n\nDatei-Werkzeuge (freigegebene Ordner auf dem Handy des Nutzers, nur lesen; Pfade wie \"Download/Rechnung.pdf\"):")
                 de.foldki.app.files.FolderTools.SPECS.forEach { (n, d) -> append("\n- ").append(n).append(": ").append(d) }
                 append("\nSuche zuerst mit datei_suche oder datei_liste, dann lies die passende Datei mit datei_lesen.")
+            }
+            if (drive) {
+                append("\n\nGoogle-Drive-Werkzeuge (Drive des Nutzers; Dateien über ihre id ansprechen, die id steht in den Suchergebnissen):")
+                de.foldki.app.files.DriveTools.SPECS.forEach { (n, d) -> append("\n- ").append(n).append(": ").append(d) }
+                append("\nSuche zuerst mit drive_suche oder drive_liste, dann drive_lesen mit der id. Ändern nur mit den Werkzeugen, die Freigabe zeigt die App.")
             }
             if (mcpTools.isNotEmpty()) {
                 append("\n\nWerkzeuge vom eigenen Server").append(if (mcpName.isBlank()) "" else " „$mcpName“").append(" (Angaben direkt neben \"name\"):")
@@ -135,7 +141,7 @@ class GemmaGitHubAgent(
         var forced = false
         val seen = HashMap<String, Int>()
         var stop = false
-        val steps = session(system(baseSystem, tools != null, mcpTools, mcpName, question, files != null), question, MAX_STEPS) { answer ->
+        val steps = session(system(baseSystem, tools != null, mcpTools, mcpName, question, files != null, drive != null), question, MAX_STEPS) { answer ->
             if (stop) return@session null
             val call = parseCall(answer)
             val before = (if (call != null) answer.substringBefore("WERKZEUG:") else answer).trim()
@@ -169,6 +175,8 @@ class GemmaGitHubAgent(
                         onText(GitHubTools.progress("wait", call) + "\n"); delay(s * 1000L); "$s Sekunden gewartet."
                     }
                     name.startsWith(McpClient.PREFIX) -> runMcp(name.removePrefix(McpClient.PREFIX), call, onText, approve)
+                    name.startsWith(de.foldki.app.files.DriveTools.PREFIX) ->
+                        drive?.let { d -> withContext(Dispatchers.IO) { d.run(name, call, onText, approve) } } ?: "Fehler: Google Drive ist nicht verbunden (Einstellungen → Werkzeuge → Google Drive)."
                     name.startsWith(de.foldki.app.files.FolderTools.PREFIX) ->
                         files?.let { f -> withContext(Dispatchers.IO) { f.run(name, call, onText) } } ?: "Fehler: Es sind keine Ordner freigegeben."
                     tools == null -> "Fehler: GitHub ist nicht verbunden (Einstellungen → GitHub)."
@@ -195,7 +203,7 @@ class GemmaGitHubAgent(
             }
             // The real result goes into the error report, so it is visible what the model got.
             de.foldki.app.data.DebugLog.write("Werkzeug $name → " + result.replace("\n", "⏎").take(700))
-            "ERGEBNIS (echte Daten von der App):\n" + GitHubTools.cap(result, if (name == "datei_lesen") de.foldki.app.files.FolderTools.READ_CHARS + 300 else RESULT_CHARS) +
+            "ERGEBNIS (echte Daten von der App):\n" + GitHubTools.cap(result, if (name == "datei_lesen" || name == "drive_lesen") de.foldki.app.files.FolderTools.READ_CHARS + 300 else if (name == "drive_suche" || name == "drive_liste") 3000 else RESULT_CHARS) +
                 "\n\nNutze nur diese Daten. Nächstes Werkzeug oder fertige Antwort auf Deutsch."
         }
         if (steps >= MAX_STEPS) onText("\n(Nach $MAX_STEPS Schritten angehalten – sag „weiter“, dann mache ich weiter.)")

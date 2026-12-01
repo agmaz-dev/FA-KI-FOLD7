@@ -9,7 +9,6 @@ import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-import java.util.zip.ZipInputStream
 
 /**
  * Ab 4.11.1: the AI may search and read files in folders the user shared (Settings → Werkzeuge → Ordner auf dem Handy).
@@ -176,24 +175,8 @@ class FolderTools(private val context: Context, folders: List<String>, private v
         return head + if (text.length > READ_CHARS) text.take(READ_CHARS) + "\n… (gekürzt, Datei ist länger)" else text
     }
 
-    /** Text of a Word file (.docx = ZIP with word/document.xml). */
-    private fun docx(uri: Uri): String {
-        context.contentResolver.openInputStream(uri)?.use { input ->
-            ZipInputStream(input).use { zip ->
-                var e = zip.nextEntry
-                while (e != null) {
-                    if (e.name == "word/document.xml") {
-                        val xml = zip.readBytes().toString(Charsets.UTF_8)
-                        return xml.replace(Regex("</w:p>"), "\n").replace(Regex("<w:tab/>"), "\t").replace(Regex("<[^>]+>"), "")
-                            .replace("&amp;", "&").replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&apos;", "'")
-                            .lines().joinToString("\n") { it.trimEnd() }.replace(Regex("\n{3,}"), "\n\n").trim()
-                    }
-                    e = zip.nextEntry
-                }
-            }
-        }
-        return ""
-    }
+    /** Text of a Word file (.docx). */
+    private fun docx(uri: Uri): String = context.contentResolver.openInputStream(uri)?.let { Docx.text(it) }.orEmpty()
 
     private fun describe(e: Entry, path: String) = "Datei $path  ${meta(e)}"
 

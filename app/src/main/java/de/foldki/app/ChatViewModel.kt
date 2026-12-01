@@ -98,6 +98,8 @@ data class Approval(val title: String, val details: String)
 private val GITHUB_STRONG = Regex("github|\\brepo(s|sitor(y|ys|ies|ium|ien))?\\b|pull ?request|\\bcommit|\\bapk\\b", RegexOption.IGNORE_CASE)
 
 /** GitHub tasks (go to the local model with GitHub tools when a token is set). */
+/** Ab 4.11.1: Google Drive is named. */
+private val DRIVE_WORDS = Regex("google ?drive|g-?drive|\\bdrive\\b|meine ablage|google-?docs?|google-?tabelle", RegexOption.IGNORE_CASE)
 /** Ab 4.11.1: places on the phone – always a task for the folder tools. */
 private val FILE_PLACE = Regex("\\b(auf (meinem|dem|mein) handy|im handy|im speicher|in meinen (dateien|ordnern|dokumenten|downloads)|download-?ordner|im ordner|in (dem|den) ordnern?|freigegebenen? ordner)\\b")
 /** Ab 4.11.1: things in folders … */
@@ -1043,11 +1045,12 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                 val ghTask = visionImages.isEmpty() && !exact && !diagnostic && settings.githubEnabled && isGitHubTask(prompt, history)
                 val mcpTask = visionImages.isEmpty() && !exact && !diagnostic && mcpReady() && isMcpTask(prompt, history)
                 val fileTask = visionImages.isEmpty() && !exact && !diagnostic && pendingFiles.isEmpty() && settings.sharedFolders.isNotEmpty() && isFileTask(prompt, history)
-                if (ghTask || mcpTask || fileTask) {
+                val driveTask = visionImages.isEmpty() && !exact && !diagnostic && settings.driveEnabled && isDriveTask(prompt, history)
+                if (ghTask || mcpTask || fileTask || driveTask) {
                     // Tools (GitHub, own MCP server) with every model except Gemini Nano: LiteRT, GGUF and the PC server.
                     if (useNano || act.isBlank()) {
                         editMessage(conv.id, botMsg.id) {
-                            it.copy(text = "Für Werkzeuge (GitHub, MCP, Ordner auf dem Handy) bitte unter Menü → Modelle ein heruntergeladenes Modell oder den PC-Server wählen. " +
+                            it.copy(text = "Für Werkzeuge (GitHub, MCP, Ordner, Google Drive) bitte unter Menü → Modelle ein heruntergeladenes Modell oder den PC-Server wählen. " +
                                 "Gemini Nano kann keine Werkzeuge benutzen.")
                         }
                     } else {
@@ -1062,8 +1065,9 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                         }
                         val runAgent: suspend (SessionFn) -> Unit = { fn ->
                             GemmaGitHubAgent(
-                                fn, if (settings.githubEnabled && (ghTask || !fileTask)) settings.githubToken else "", mcp?.first, mcp?.second.orEmpty(), settings.mcpName,
-                                files = if (settings.sharedFolders.isNotEmpty()) de.foldki.app.files.FolderTools(getApplication<Application>(), settings.sharedFolders, attachments) else null,
+                                fn, if (settings.githubEnabled && (ghTask || !(fileTask || driveTask))) settings.githubToken else "", mcp?.first, mcp?.second.orEmpty(), settings.mcpName,
+                                files = if (settings.sharedFolders.isNotEmpty() && (fileTask || !driveTask)) de.foldki.app.files.FolderTools(getApplication<Application>(), settings.sharedFolders, attachments) else null,
+                                drive = if (settings.driveEnabled && (driveTask || !fileTask)) de.foldki.app.files.DriveTools(getApplication<Application>(), attachments) else null,
                             ).run(
                                 baseSystem = systemWithContext(conv.instruction), question = prompt,
                                 onText = { t -> editMessage(conv.id, botMsg.id) { it.copy(text = it.text + t) } },
@@ -1414,6 +1418,58 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         settings.sharedFolders = settings.sharedFolders - uri
     }
 
+    // ---- Google Drive (ab 4.11.1) ----
+    /** Drive task: Google Drive is named, or the chat already works with the Drive tools. */
+    private fun isDriveTask(prompt: String, history: List<ChatMessage>): Boolean {
+        if (DRIVE_WORDS.containsMatchIn(prompt)) return true
+        return prompt.length <= 80 && history.takeLast(4).any { m -> m.role == Role.ASSISTANT && (m.text.contains("☁ ") || m.text.contains("Freigegeben: Drive")) }
+    }
+
+    private val _driveStatus = MutableStateFlow(if (settings.driveEnabled) "Verbunden" else "Nicht verbunden")
+    val driveStatus: StateFlow<String> = _driveStatus.asStateFlow()
+
+    /** Asks Google for Drive access; [launch] shows Google's consent dialog when one is needed. */
+    fun connectDrive(launch: (android.app.PendingIntent) -> Unit) {
+        _driveStatus.value = "Verbinde …"
+        val client = com.google.android.gms.auth.api.identity.Identity.getAuthorizationClient(getApplication<Application>())
+        client.authorize(de.foldki.app.files.DriveTools.request())
+            .addOnSuccessListener { r ->
+                val pi = r.pendingIntent
+                if (r.hasResolution() && pi != null) launch(pi) else driveConnected(r.accessToken != null)
+            }
+            .addOnFailureListener { e -> driveFailed(e) }
+    }
+
+    /** Result of Google's consent dialog. */
+    fun driveAuthResult(data: android.content.Intent?) {
+        if (data == null) { driveFailed(IllegalStateException("Google hat kein Ergebnis geliefert")); return }
+        runCatching { com.google.android.gms.auth.api.identity.Identity.getAuthorizationClient(getApplication<Application>()).getAuthorizationResultFromIntent(data) }
+            .onSuccess { driveConnected(it.accessToken != null) }
+            .onFailure { driveFailed(it) }
+    }
+
+    fun setDriveEnabled(on: Boolean) {
+        settings.driveEnabled = on
+        _driveStatus.value = if (on) "Verbunden" else "Ausgeschaltet"
+    }
+
+    private fun driveConnected(ok: Boolean) {
+        settings.driveEnabled = ok
+        _driveStatus.value = if (ok) "Verbunden" else "Nicht verbunden"
+        if (ok) notify("Google Drive verbunden")
+    }
+
+    private fun driveFailed(e: Throwable) {
+        settings.driveEnabled = false
+        val code = (e as? com.google.android.gms.common.api.ApiException)?.statusCode
+        _driveStatus.value = when (code) {
+            10 -> "Google lehnt ab: Für die App fehlt die Freigabe im Google-Cloud-Projekt (Android-Client mit Paket und SHA-1)."
+            12501, 16 -> "Abgebrochen"
+            else -> "Fehler: " + (e.message ?: e.javaClass.simpleName).take(160)
+        }
+        de.foldki.app.data.DebugLog.write("Google Drive: " + (e.message ?: e.javaClass.simpleName))
+    }
+
     // ---- MCP-Werkzeuge (own tool server) ----
     private fun mcpReady(): Boolean = settings.mcpEnabled && settings.mcpUrl.isNotBlank()
 
@@ -1583,6 +1639,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             if (settings.webSearch) append("\n- im Internet suchen und Webseiten lesen: Die App sucht selbst und gibt dir die Treffer mit Links. Links in deinen Antworten sind für den Nutzer anklickbar – schreibe sie als [Name](https://vollständige-adresse), z. B. [idealo](https://www.idealo.de/…). Sag nie, du könntest nicht im Internet suchen oder keine Links schicken. Steht keine Suche dabei, sag dem Nutzer, er soll z. B. „such im Internet …“ schreiben.")
             else append("\n- im Internet suchen, wenn der Nutzer den Schalter „Websuche“ einschaltet (gerade aus).")
             if (settings.githubEnabled && settings.githubToken.isNotBlank()) append("\n- auf GitHub arbeiten (Repos lesen, Code ändern, Builds prüfen), wenn der Nutzer GitHub, ein Repo oder Code erwähnt.")
+            if (settings.driveEnabled) append("\n- im Google Drive des Nutzers Dateien suchen, lesen, anlegen, umbenennen und verschieben (Änderungen nur mit Freigabe), wenn der Nutzer Google Drive erwähnt.")
             if (settings.sharedFolders.isNotEmpty()) append("\n- in freigegebenen Ordnern auf dem Handy Dateien suchen und lesen (").append(settings.sharedFolders.joinToString { de.foldki.app.files.FolderTools.folderName(it) }).append("), wenn der Nutzer nach Dateien, Ordnern oder Unterlagen auf dem Handy fragt.")
             if (mcpReady()) append("\n- Werkzeuge vom eigenen Server „").append(settings.mcpName.ifBlank { "MCP" }).append("“ benutzen, wenn der Nutzer Werkzeuge oder den Server erwähnt.")
             append("\n- Antworten vorlesen und Sprache erkennen.")
