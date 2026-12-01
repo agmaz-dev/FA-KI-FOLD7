@@ -466,13 +466,13 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         "Es ist kein Modell gewählt. Bitte unter Einstellungen → KI-Modelle ein Modell herunterladen oder auswählen."
 
     /** Loads the chosen local model if needed (max. 10 min; the first GPU start compiles and can take long). null = ready, else the reason (German). */
-    private suspend fun ensureLoaded(): String? {
+    private suspend fun ensureLoaded(requireVision: Boolean = false): String? {
         val file = settings.activeModel
         if (file.isBlank() || file == Settings.NANO) return noModelText()
         if (!models.exists(file)) return "Das gewählte Modell ist nicht mehr auf dem Handy. " + noModelText()
         val f = models.fileOf(file)
         val isGguf = HfModels.isGguf(file)
-        if (!isGguf && llm.loadedPath == f.absolutePath) return null
+        if (!isGguf && llm.loadedPath == f.absolutePath && (!requireVision || llm.visionReady)) return null
         // GGUF: "Auf CPU rechnen" = 0 % on the GPU; the same share as loaded = nothing to do.
         val ggufPct = if (settings.gemmaBackend == "CPU") 0 else settings.gpuPercent
         if (isGguf && gguf.loadedPath == f.absolutePath && gguf.loadedGpu == ggufPct) return null
@@ -498,7 +498,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         // Only one engine holds a model: free the other one first.
         if (isGguf) llm.close() else gguf.close()
         val d = if (isGguf) gguf.loadAsync(f.absolutePath, ggufPct)
-            else llm.loadAsync(f.absolutePath, settings.gemmaBackend == "GPU", context = settings.modelParams(file).context)
+            else llm.loadAsync(f.absolutePath, settings.gemmaBackend == "GPU", context = settings.modelParams(file).context, requireVision = requireVision)
         llmBegin(); d.invokeOnCompletion { llmEnd() } // stays guarded until the native load really ends
         return try {
             val b = withTimeoutOrNull(600_000) { d.await() } ?: return "Das Modell lädt zu lange (über 10 Minuten). Bitte nochmal fragen."
@@ -512,13 +512,13 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Runs [block] with the chosen local model loaded and the crash guard set. Errors are thrown (no other model answers). */
-    private suspend fun <T> withLocal(onHot: (String) -> Unit = {}, block: suspend () -> T): T {
+    private suspend fun <T> withLocal(onHot: (String) -> Unit = {}, requireVision: Boolean = false, block: suspend () -> T): T {
         coolDown(onHot)
         idleJob?.cancel()
         llmBegin()
         llmGenerating = true
         try {
-            ensureLoaded()?.let { throw IllegalStateException(it) }
+            ensureLoaded(requireVision)?.let { throw IllegalStateException(it) }
             return block()
         } finally {
             llmGenerating = false
@@ -942,7 +942,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
      */
     fun send(text: String, voice: Boolean = false, noLimit: Boolean = false) {
         val pendingFiles = _ui.value.pending
-        val prompt = text.trim().ifEmpty { if (pendingFiles.isNotEmpty()) "Was steht in diesem Dokument? Fasse es kurz zusammen." else "" }
+        val prompt = (if (de.foldki.app.ai.TextIntegrity.preserve(text)) text else text.trim()).ifBlank { if (pendingFiles.any { it.mime.startsWith("image/") }) "Beschreibe das Bild und lies vorhandenen Text." else if (pendingFiles.isNotEmpty()) "Was steht in diesem Dokument? Fasse es kurz zusammen." else "" }
         if (prompt.isEmpty() || _ui.value.generating || _ui.value.importing) return
         // "als PDF bitte": the app makes the PDF from the last answer itself (no model needed).
         if (pendingFiles.isEmpty() && (prompt.length <= 80 || (prompt.length <= 160 && PDF_MAKE.containsMatchIn(prompt))) && !INFO_QUESTION.containsMatchIn(prompt)) {
@@ -953,7 +953,10 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         }
         // „Länge“: letters and documents are always written in full; else the model is told the length and ends the sentence.
         val docTask = LETTER_WORDS.containsMatchIn(prompt) || DOC_WORDS.containsMatchIn(prompt)
-        val answerLimit = if (noLimit || docTask) 0 else settings.answerLength.tokens
+        val diagnostic = de.foldki.app.ai.TextIntegrity.isProbe(prompt) && !(_ui.value.current?.incognito ?: _ui.value.incognito)
+        val exact = de.foldki.app.ai.TextIntegrity.exactRequest(prompt)
+        val codeTask = de.foldki.app.ai.TextIntegrity.codeTask(prompt)
+        val answerLimit = if (noLimit || docTask || diagnostic || exact) 0 else settings.answerLength.tokens
         val lengthHint = when {
             voice && !docTask -> "Das ist ein Gespräch mit Sprache: antworte kurz in 1 bis 3 Sätzen, wie gesprochen, ohne Listen, Tabellen oder Markdown."
             answerLimit in 1..500 -> "Antworte kurz: höchstens etwa 200 Wörter. Beende immer den letzten Satz."
@@ -967,7 +970,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         // Anruf-Modus: no thinking – the answer should start at once.
         val params = if (voice && !docTask) params0.copy(think = "off") else params0
         val baseTemp: Double? = if (params.temperature >= 0f) params.temperature.toDouble() else settings.creativity.temperature
-        val temp: Double? = if (docTask) minOf(baseTemp ?: 0.3, 0.3) else baseTemp
+        val temp: Double? = if (exact || diagnostic) 0.1 else if (docTask || codeTask) minOf(baseTemp ?: 0.3, 0.3) else baseTemp
         val engineMax = when {
             answerLimit > 0 -> (answerLimit * 3 / 2 + de.foldki.app.ai.GgufEngine.THINK_BUDGET).coerceAtMost(de.foldki.app.ai.GgufEngine.MAX_ANSWER_TOKENS)
             params.maxTokens > 0 && !docTask -> params.maxTokens
@@ -975,7 +978,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         }
         val ghLikely = settings.githubEnabled && settings.githubToken.isNotBlank() && GITHUB_WORDS.containsMatchIn(prompt)
         // Ab 4.9: no internet search for greetings, letters, documents, attached files, GitHub/tool tasks or empty follow-ups.
-        val web = _ui.value.webSearch && wantsWeb(prompt, docTask, pendingFiles.isNotEmpty(), ghLikely)
+        val web = !diagnostic && !exact && _ui.value.webSearch && wantsWeb(prompt, docTask, pendingFiles.isNotEmpty(), ghLikely)
         val useNano = act == Settings.NANO
         val modelName = _ui.value.activeName
         val engine = if (useNano) Engine.NANO else Engine.GEMMA
@@ -984,6 +987,8 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         var conv = _ui.value.current ?: Conversation(title = prompt.take(40), instruction = _ui.value.newInstruction, incognito = _ui.value.incognito)
         val userMsg = ChatMessage(role = Role.USER, text = prompt, attachments = pendingFiles)
         val botMsg = ChatMessage(role = Role.ASSISTANT, text = "", engine = engine, web = web, model = modelName)
+        de.foldki.app.data.TextTrace.begin(botMsg.id, text, conv.incognito)
+        de.foldki.app.data.TextTrace.stage(botMsg.id, "02 PROMPT_STORED", prompt)
         conv = conv.copy(messages = conv.messages + userMsg + botMsg, updatedAt = System.currentTimeMillis())
         upsert(conv)
         _ui.update { it.copy(currentId = conv.id, generating = true, pending = emptyList()) }
@@ -1014,14 +1019,21 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             try {
                 if (letters) analyzeDocs(conv.id, history.flatMap { it.attachments })
                 val history = _ui.value.conversations.firstOrNull { it.id == conv.id }?.messages?.dropLast(1) ?: history
-                val calcHint = de.foldki.app.ai.Calc.hint(prompt)
-                val system = (if (useNano) nanoSystem(conv.instruction, lengthHint) else systemWithContext(conv.instruction, lengthHint)) +
-                    (if (calcHint.isBlank()) "" else "\n\n" + calcHint)
+                val calcHint = if (diagnostic || exact || codeTask) "" else de.foldki.app.ai.Calc.hint(prompt)
+                val system = when {
+                    exact || diagnostic -> "Befolge die aktuelle Anweisung. Bei wörtlicher Wiedergabe jedes Zeichen unverändert lassen. Nicht rechnen, erklären oder ergänzen, wenn nur Wiedergabe verlangt ist."
+                    codeTask -> listOf(systemFor(conv.instruction), "Bearbeite die aktuelle Programmieraufgabe vollständig. Beachte alle Anforderungen. Code und Operatoren unverändert darstellen. Keine Ausführung behaupten, wenn sie nicht stattgefunden hat. Keine unaufgeforderten PDF-Angebote.").filter { it.isNotBlank() }.joinToString("\n\n")
+                    else -> (if (useNano) nanoSystem(conv.instruction, lengthHint) else systemWithContext(conv.instruction, lengthHint)) + (if (calcHint.isBlank()) "" else "\n\n" + calcHint)
+                }
                 logSystem = system
                 logHistory = history.size
                 val onHot: (String) -> Unit = { t -> editMessage(conv.id, botMsg.id) { it.copy(text = t) } }
-                val ghTask = settings.githubEnabled && isGitHubTask(prompt, history)
-                val mcpTask = mcpReady() && isMcpTask(prompt, history)
+                val imageFiles = history.lastOrNull { it.role == Role.USER && it.attachments.any { a -> a.mime.startsWith("image/") } }?.attachments.orEmpty().filter { it.mime.startsWith("image/") && java.io.File(it.path).isFile }
+                val visionModel = !useNano && _ui.value.activeServer == null && !HfModels.isGguf(act) && Regex("gemma.*(e4b|e2b|3n)", RegexOption.IGNORE_CASE).containsMatchIn(act)
+                val visionImages = if (visionModel && !exact && !diagnostic && (!codeTask || pendingFiles.any { it.mime.startsWith("image/") })) imageFiles.takeLast(1).map { it.path } else emptyList()
+                if (imageFiles.isNotEmpty() && !visionModel) notify("Dieses Modell erhält aktuell nur OCR-Text aus Bildern. Für Bildverständnis Gemma E4B/E2B wählen.")
+                val ghTask = visionImages.isEmpty() && !exact && !diagnostic && settings.githubEnabled && isGitHubTask(prompt, history)
+                val mcpTask = visionImages.isEmpty() && !exact && !diagnostic && mcpReady() && isMcpTask(prompt, history)
                 if (ghTask || mcpTask) {
                     // Tools (GitHub, own MCP server) with every model except Gemini Nano: LiteRT, GGUF and the PC server.
                     if (useNano || act.isBlank()) {
@@ -1056,7 +1068,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                     finished = true
                     return@launch
                 }
-                if (settings.githubToken.isBlank() && GITHUB_STRONG.containsMatchIn(prompt)) {
+                if (!exact && !diagnostic && settings.githubToken.isBlank() && GITHUB_STRONG.containsMatchIn(prompt)) {
                     editMessage(conv.id, botMsg.id) {
                         it.copy(text = "Für GitHub-Aufgaben trag bitte unter Einstellungen → GitHub deinen Token ein und tippe auf „Verbinden & prüfen“. " +
                             "Danach arbeitet das gewählte Modell auf dem Handy mit deinem GitHub – jede Änderung nur mit deiner Freigabe.")
@@ -1084,6 +1096,10 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                     pieces++
                     raw.append(d)
                     val sp = ThinkParser.split(raw.toString(), thinkOpenName || ggufThink, finished = false)
+                    if (diagnostic) {
+                        de.foldki.app.data.TextTrace.stage(botMsg.id, "04 STREAM_CHUNK_" + pieces, d)
+                        if (pieces <= 8 || pieces % 20 == 0) de.foldki.app.data.TextTrace.stage(botMsg.id, "05 STREAM_PARSED_" + pieces, sp.answer)
+                    }
                     if (!sp.thinking && sp.answer.isNotEmpty()) answerPieces++
                     // Length limit: stop at the end of a sentence; only far over the limit is the answer cut.
                     if (answerLimit > 0 && !stopNow) {
@@ -1091,7 +1107,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                         else if (answerPieces >= answerLimit * 3 / 2) { stopNow = true; cutNow = true }
                     }
                     // Ab 4.9: loop guard – a model that writes the same block again and again is stopped.
-                    if (!stopNow && answerPieces > 0 && answerPieces % 30 == 0 && repeats(sp.answer)) { stopNow = true; looped = true }
+                    if (!exact && !diagnostic && !stopNow && answerPieces > 0 && answerPieces % 30 == 0 && !de.foldki.app.ai.CodeText.hasCode(sp.answer) && repeats(sp.answer)) { stopNow = true; looped = true }
                     if (tAnswer == 0L && sp.answer.isNotBlank() && sp.thoughts.isNotEmpty()) tAnswer = System.currentTimeMillis()
                     if (sp.thinking != _ui.value.thinking) _ui.update { it.copy(thinking = sp.thinking) }
                     editMessage(conv.id, botMsg.id) { it.copy(text = sp.answer, thoughts = sp.thoughts) }
@@ -1127,9 +1143,9 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                         if (first) { first = false; ggufThink = gguf.thinkOpen }
                         onPiece(it)
                     }
-                } else withLocal(onHot) {
+                } else withLocal(onHot, requireVision = visionImages.isNotEmpty()) {
                     // Everything must fit into the model's context – too much input closes the whole app natively.
-                    val budget = llm.inputBudgetChars - system.length
+                    val budget = (llm.inputBudgetChars - system.length - visionImages.size * 1600).coerceAtLeast(0)
                     val webText = if (web) webFor(prompt, history).take(budget / 4) else ""
                     val turns = history.filter { !it.isError && it.text.isNotBlank() }
                     val last = turns.lastOrNull { it.role == Role.USER } ?: return@withLocal
@@ -1147,19 +1163,39 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                             "Platz ${llm.inputBudgetChars} Zeichen · Anweisung ${system.length} · Frage ${question.length} · " +
                             "Verlauf ${earlier.size} Nachrichten (${earlier.sumOf { it.text.length }} Zeichen)",
                     )
-                    llm.chat(conv.id, system, earlier, question, last.id, botMsg.id, temp, params.topK, params.topP)
+                    llm.chat(conv.id, system, earlier, question, last.id, botMsg.id, temp, params.topK, params.topP, imagePaths = visionImages, fresh = exact || codeTask, isolated = exact || diagnostic)
                         .let { f -> if (engineMax > 0) f.take(engineMax) else f }.takeWhile { !stopNow }.collect { onPiece(it) }
                 }
+                de.foldki.app.data.TextTrace.stage(botMsg.id, "05 STREAM_RAW_COMPLETE", raw.toString())
                 val end = ThinkParser.split(raw.toString(), thinkOpenName || ggufThink, finished = true)
+                de.foldki.app.data.TextTrace.stage(botMsg.id, "06 THINK_PARSER_OUTPUT", end.answer)
                 val now = System.currentTimeMillis()
                 // Ab 4.9: the app checks the answer – sums recomputed, own data instead of placeholders, loops cut, sources.
-                var finalText = appExtrasRemoved(end.answer)
-                if (looped) finalText = cutRepeats(finalText) + "\n\n(Wiederholung erkannt – angehalten.)"
-                if (!finalText.contains("```")) finalText = de.foldki.app.ai.Calc.fixEquations(finalText)
-                finalText = fillPlaceholders(finalText)
+                val literalCode = diagnostic || exact || codeTask || de.foldki.app.ai.TextIntegrity.preserve(end.answer)
+                var finalText = end.answer
+                if (!literalCode) {
+                    finalText = appExtrasRemoved(finalText)
+                    if (looped) finalText = cutRepeats(finalText) + "\n\n(Wiederholung erkannt – angehalten.)"
+                    finalText = de.foldki.app.ai.Calc.fixEquations(finalText)
+                    finalText = fillPlaceholders(finalText)
+                }
+                de.foldki.app.data.DebugLog.write(
+                    "TEXT-INTEGRITÄT · Modellantwort=" + end.answer.length +
+                        " · gespeichert identisch=" + (end.answer == finalText) +
+                        " · Anzeige identisch=" + (end.answer == DocumentParser.display(finalText)) +
+                        " · Kopie identisch=" + (end.answer == DocumentParser.copyText(finalText))
+                )
                 if (web && lastSources.isNotEmpty() && finalText.isNotBlank())
                     finalText += "\n\nQuellen:\n" + lastSources.take(5).joinToString("\n") { (t, u) -> "• $t – $u" }
-                val claimsPdf = settings.pdfEnabled && PDF_CLAIM.containsMatchIn(finalText)
+                if (!exact && !diagnostic && !voice && de.foldki.app.ai.LocalCodeRunner.requested(prompt)) {
+                    // The model's (corrected) code first; otherwise the user's own code from the question (ab 4.10.2).
+                    (de.foldki.app.ai.LocalCodeRunner.extract(finalText) ?: de.foldki.app.ai.LocalCodeRunner.extract(prompt))?.let { source ->
+                        val actual = de.foldki.app.ai.LocalCodeRunner.run(getApplication<Application>(), source)
+                        finalText += "\n\n---\n**Lokale JavaScript-Prüfung (App, nicht Modell):**\n\n" + actual
+                    }
+                }
+                de.foldki.app.data.TextTrace.stored(botMsg.id, finalText)
+                val claimsPdf = !diagnostic && !exact && !codeTask && settings.pdfEnabled && PDF_CLAIM.containsMatchIn(finalText)
                 editMessage(conv.id, botMsg.id) {
                     it.copy(
                         text = finalText, thoughts = end.thoughts, firstMs = if (tFirst > 0) tFirst - t0 else 0,
@@ -1222,7 +1258,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
 
     /** One chat turn for the local model: a question with the text of its attached files, or an earlier answer. */
     private fun turnOf(m: ChatMessage, fileChars: Int): LocalEngine.Turn {
-        if (m.role != Role.USER) return LocalEngine.Turn(m.id, false, appExtrasRemoved(DocumentParser.display(m.text)).take(2000))
+        if (m.role != Role.USER) return LocalEngine.Turn(m.id, false, (if (de.foldki.app.ai.CodeText.hasCode(m.text)) m.text else appExtrasRemoved(m.text)).take(2000))
         val files = StringBuilder()
         var budget = fileChars
         m.attachments.forEach { a ->

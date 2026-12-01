@@ -1,8 +1,18 @@
 name: Build APK
 
+# Push: build + unit tests + APK as a short-lived artifact (1 day).
+# GitHub release only with "[release]" in the commit message or when started by hand (Actions → Run workflow).
 on:
   push:
+    paths-ignore:
+      - "**.md"
+      - "design/**"
   workflow_dispatch:
+
+# A newer push on the same branch cancels the older, still running build.
+concurrency:
+  group: build-apk-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: write
@@ -13,6 +23,8 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
+      # Gradle 8.14.3 + AGP 8.10.1 run on JDK 17. Java-25 class files in LiteRT-LM 0.20.0 are handled by
+      # the newer R8/D8 set in settings.gradle.kts, not by the JDK.
       - uses: actions/setup-java@v5
         with:
           distribution: temurin
@@ -29,10 +41,11 @@ jobs:
           VERSION=$(grep -oP 'versionName = "\K[^"]+' app/build.gradle.kts)
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           cp app/build/outputs/apk/release/app-release.apk "FoldKI-$VERSION.apk"
+          ls -l FoldKI-*.apk
 
-      # Extra copy only; the GitHub release below is the download. Never let a full artifact storage stop the release.
-      # Unit tests (LetterMeta, DocumentParser, SenderProfile, TaskExtractor, ThinkParser, HfModels). Shown in the log, APK is published anyway.
+      # Unit tests (text integrity, links, website reader, calculator, parsers …). Shown in the log.
       - name: Unit tests
+        id: tests
         continue-on-error: true
         run: ./gradlew --no-daemon testReleaseUnitTest
 
@@ -44,10 +57,12 @@ jobs:
           path: FoldKI-*.apk
 
       - name: Publish as GitHub release
+        if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[release]')
         uses: softprops/action-gh-release@v2
         with:
           tag_name: apk-${{ github.run_number }}
+          target_commitish: ${{ github.sha }}
           name: Fold KI ${{ steps.build.outputs.version }} (Build ${{ github.run_number }})
-          body: "Fold KI ${{ steps.build.outputs.version }} – APK zum direkten Installieren auf Android. Branch: ${{ github.ref_name }}"
+          body: "Fold KI ${{ steps.build.outputs.version }} – APK zum direkten Installieren auf Android. Branch: ${{ github.ref_name }}. Unit-Tests: ${{ steps.tests.outcome }}"
           files: FoldKI-*.apk
           make_latest: true

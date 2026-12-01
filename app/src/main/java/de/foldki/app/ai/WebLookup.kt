@@ -18,6 +18,7 @@ import java.net.URLEncoder
  */
 object WebLookup {
     private const val UA = "FoldKI (Android chat app)" // no version number that goes stale
+    private const val BROWSER_UA = "Mozilla/5.0 (Linux; Android 16) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0 Mobile Safari/537.36"
 
     suspend fun search(query: String): String = searchWithSources(query).first
 
@@ -33,7 +34,7 @@ object WebLookup {
         // Read a small excerpt from up to two actual result pages, not only search snippets.
         // Fail closed on unreachable or unsupported pages; web search itself still works.
         val pages = d.second.take(2).map { (title, url) ->
-            async { runCatching { readPage(url) }.getOrNull()?.let { title to it } }
+            async { runCatching { readPage(url, query) }.getOrNull()?.let { title to it } }
         }.mapNotNull { it.await() }
         val text = buildString {
             if (d.first.isNotBlank()) append("WEB:\n").append(d.first).append("\n")
@@ -66,41 +67,9 @@ object WebLookup {
         return out.toString() to src
     }
 
-    /** Limited public HTTPS page reader for search results; no local/private hosts or arbitrary protocols. */
-    private suspend fun readPage(rawUrl: String): String? {
-        val url = runCatching { URL(rawUrl) }.getOrNull() ?: return null
-        if (url.protocol != "https" || url.userInfo != null) return null
-        val host = url.host.lowercase()
-        if (host.isBlank() || host == "localhost" || host.endsWith(".local") ||
-            host.endsWith(".internal") || host.matches(Regex("[0-9.]+")) ||
-            host.contains(':')) return null
-        return withContext(Dispatchers.IO) {
-            val conn = (url.openConnection() as? HttpURLConnection) ?: return@withContext null
-            conn.connectTimeout = 5000
-            conn.readTimeout = 5000
-            conn.instanceFollowRedirects = false
-            conn.setRequestProperty("User-Agent", UA)
-            try {
-                if (conn.responseCode != 200 || !conn.contentType.orEmpty().lowercase().contains("text/html"))
-                    return@withContext null
-                val html = conn.inputStream.bufferedReader().use { reader ->
-                    val chars = CharArray(4096)
-                    val out = StringBuilder()
-                    while (out.length < 100_000) {
-                        val n = reader.read(chars, 0, minOf(chars.size, 100_000 - out.length))
-                        if (n <= 0) break
-                        out.append(chars, 0, n)
-                    }
-                    out.toString()
-                }
-                val clean = html
-                    .replace(Regex("<(script|style|nav|footer|header|svg)\\b[^>]*>[\\s\\S]*?</\\1>", RegexOption.IGNORE_CASE), " ")
-                    .replace(Regex("<[^>]+>"), " ")
-                    .replace(Regex("\\s+"), " ")
-                    .trim()
-                clean.take(1100).takeIf { it.length >= 100 }
-            } finally { conn.disconnect() }
-        }
+    /** Website reader (ab 4.10.2): see [PageReader] – public HTTPS only, redirects checked, size and time limited. */
+    private suspend fun readPage(rawUrl: String, query: String): String? = withContext(Dispatchers.IO) {
+        PageReader.read(rawUrl, query, BROWSER_UA)
     }
 
     private fun strip(html: String): String = html.replace(Regex("<[^>]+>"), "").replace("&amp;", "&").replace("&quot;", "\"")
@@ -108,7 +77,7 @@ object WebLookup {
 
     private suspend fun get(url: String, browser: Boolean = false): String = withContext(Dispatchers.IO) {
         val c = URL(url).openConnection() as HttpURLConnection
-        c.setRequestProperty("User-Agent", if (browser) "Mozilla/5.0 (Linux; Android 16) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0 Mobile Safari/537.36" else UA)
+        c.setRequestProperty("User-Agent", if (browser) BROWSER_UA else UA)
         if (browser) c.setRequestProperty("Accept-Language", "de-DE,de;q=0.9")
         c.connectTimeout = 8000; c.readTimeout = 8000
         try { c.inputStream.bufferedReader().readText() } finally { c.disconnect() }

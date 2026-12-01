@@ -81,3 +81,15 @@
 - „Quellen:“ und der PDF-Hinweis der App werden aus dem Verlauf und aus der Modellantwort entfernt (`appExtrasRemoved`) – keine doppelten Quellen mehr.
 - GitHub-Nachfragen nur noch an echten Werkzeug-Spuren erkennen (nicht am bloßen Wort „GitHub“ in einer Antwort).
 - PDF-Bitte bis 160 Zeichen (`PDF_MAKE`), Datums-Platzhalter auch mit Zusatz („[Heutiges Datum einfügen, z. B. …]“), Speicher-Warnung erst unter der Hälfte des Bedarfs.
+
+## Build-Regeln (ab 4.10.2, 01.12.2026) – nicht ändern ohne Grund
+- **LiteRT-LM bleibt `0.20.0`** (Gemma 4 E4B). Nie auf 0.18/0.19 zurück.
+- `litertlm-android-0.20.0` enthält Klassen mit Java-25-Bytecode (class file 69). Das in AGP 8.10.1 eingebaute D8 kann das nicht (`mergeExtDexRelease: Unsupported class file major version 69`). Lösung: neueres R8/D8 über `settings.gradle.kts` → `pluginManagement.buildscript` (`com.android.tools:r8:8.13.25`). Ohne diesen Block scheitert jeder Release-Build.
+- Gradle 8.14.3 + AGP 8.10.1 laufen auf **JDK 17** (Workflow `java-version: "17"`, Kotlin `jvmTarget` 17). JDK 25 im Workflow bricht Gradle 8.14 sofort ab (Builds #68–74).
+- Workflow: Push = Build + Unit-Tests + Artefakt (1 Tag); **GitHub-Release nur mit `[release]` in der Commit-Nachricht oder per „Run workflow“**. Neuer Push bricht den alten Lauf desselben Branches ab; `*.md` und `design/` lösen keinen Build aus.
+- Arbeitsbranch `ccr-c80f9e67-o2l9x8` enthält seit 4.10.2 auch alles aus `fix/litert-020-gemma-e4b` (4.9.2–4.10.1: JavaScript-Prüfung, Gemma-Bildeingabe + OCR, Text-Integrität, Premium-Modellzentrale).
+
+## Ab 4.10.2
+- **Anklickbare Links** (`ai/LinkText.kt`, Anzeige in `AnswerText`): nur Darstellung, Text und Kopie bleiben unverändert; keine Links in Code (Blöcke, Inline-Code, unfertige Blöcke beim Streaming); Satzzeichen und unpaarige Klammern am Ende gehören nicht zum Link. Tests: `LinkTextTest`.
+- **Website-Reader** (`ai/PageReader.kt`, von `WebLookup` für die ersten zwei DuckDuckGo-Treffer): nur HTTPS, Port 443, keine IP-Adressen/lokalen Namen, Host muss auf öffentliche Adressen auflösen (auch nach Weiterleitung, max. 3, jede geprüft), 5 s Timeout, max. 200 000 Zeichen HTML, Auszug 1 200 Zeichen um die Suchwörter, `<main>/<article>` bevorzugt, Skripte/Menüs/Fußzeilen entfernt, HTML-Entities dekodiert. Tests: `PageReaderTest`.
+- **JavaScript-Prüfung**: auch bei „prüfe/teste/läuft“; ohne Code in der Antwort wird der Code aus der Frage ausgeführt (isolierte `JavaScriptSandbox`).

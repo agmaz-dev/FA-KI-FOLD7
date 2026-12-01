@@ -23,8 +23,8 @@ android {
         applicationId = "de.foldki.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 54
-        versionName = "4.9.1"
+        versionCode = 65
+        versionName = "4.10.2"
         // Galaxy Z Fold7 and all current phones are 64-bit ARM; keeps the APK small.
         ndk { abiFilters += "arm64-v8a" }
         // GGUF models: llama.cpp (from FA Fold KI), always optimised, 16 KB pages, shared C++ runtime
@@ -107,6 +107,7 @@ kotlin {
 }
 
 dependencies {
+    implementation("androidx.javascriptengine:javascriptengine:1.0.0")
     val composeBom = platform("androidx.compose:compose-bom:2025.06.00")
     implementation(composeBom)
     implementation("androidx.compose.ui:ui")
@@ -147,7 +148,7 @@ dependencies {
     // Fold/hinge position for the split view (on-device only)
     implementation("androidx.window:window:1.5.1")
 
-    testImplementation("junit:4.13.2")
+    testImplementation("junit:junit:4.13.2")
     // Real org.json for JVM unit tests (android.jar only has stubs)
     testImplementation("org.json:json:20240303")
 }
