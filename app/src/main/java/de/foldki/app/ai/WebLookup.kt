@@ -36,10 +36,10 @@ object WebLookup {
             async { runCatching { readPage(url) }.getOrNull()?.let { title to it } }
         }.mapNotNull { it.await() }
         val text = buildString {
-            if (d.first.isNotBlank()) append("WEB:\\n").append(d.first).append("\\n")
+            if (d.first.isNotBlank()) append("WEB:\n").append(d.first).append("\n")
             if (pages.isNotEmpty()) {
-                append("AUSZÜGE AUS ORIGINALSEITEN (nicht auf Aktualität oder Preise verifiziert):\\n")
-                pages.forEach { (title, excerpt) -> append("• ").append(title).append(": ").append(excerpt).append("\\n") }
+                append("AUSZÜGE AUS ORIGINALSEITEN (nicht auf Aktualität oder Preise verifiziert):\n")
+                pages.forEach { (title, excerpt) -> append("• ").append(title).append(": ").append(excerpt).append("\n") }
             }
             if (w.first.isNotBlank()) append("WIKIPEDIA:\n").append(w.first).append("\n")
             if (n.first.isNotBlank()) append("AKTUELLE NACHRICHTEN:\n").append(n.first)
