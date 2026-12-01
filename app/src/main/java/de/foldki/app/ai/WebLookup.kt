@@ -30,8 +30,17 @@ object WebLookup {
         val news = async { runCatching { news(query) }.getOrDefault("" to emptyList()) }
         val webR = async { runCatching { duck(query) }.getOrDefault("" to emptyList()) }
         val w = wiki.await(); val n = news.await(); val d = webR.await()
+        // Read a small excerpt from up to two actual result pages, not only search snippets.
+        // Fail closed on unreachable or unsupported pages; web search itself still works.
+        val pages = d.second.take(2).map { (title, url) ->
+            async { runCatching { readPage(url) }.getOrNull()?.let { title to it } }
+        }.mapNotNull { it.await() }
         val text = buildString {
-            if (d.first.isNotBlank()) append("WEB:\n").append(d.first).append("\n")
+            if (d.first.isNotBlank()) append("WEB:\\n").append(d.first).append("\\n")
+            if (pages.isNotEmpty()) {
+                append("AUSZÜGE AUS ORIGINALSEITEN (nicht auf Aktualität oder Preise verifiziert):\\n")
+                pages.forEach { (title, excerpt) -> append("• ").append(title).append(": ").append(excerpt).append("\\n") }
+            }
             if (w.first.isNotBlank()) append("WIKIPEDIA:\n").append(w.first).append("\n")
             if (n.first.isNotBlank()) append("AKTUELLE NACHRICHTEN:\n").append(n.first)
         }.trim()
@@ -55,6 +64,43 @@ object WebLookup {
             src += title to url
         }
         return out.toString() to src
+    }
+
+    /** Limited public HTTPS page reader for search results; no local/private hosts or arbitrary protocols. */
+    private suspend fun readPage(rawUrl: String): String? {
+        val url = runCatching { URL(rawUrl) }.getOrNull() ?: return null
+        if (url.protocol != "https" || url.userInfo != null) return null
+        val host = url.host.lowercase()
+        if (host.isBlank() || host == "localhost" || host.endsWith(".local") ||
+            host.endsWith(".internal") || host.matches(Regex("[0-9.]+")) ||
+            host.contains(':')) return null
+        return withContext(Dispatchers.IO) {
+            val conn = (url.openConnection() as? HttpURLConnection) ?: return@withContext null
+            conn.connectTimeout = 5000
+            conn.readTimeout = 5000
+            conn.instanceFollowRedirects = false
+            conn.setRequestProperty("User-Agent", UA)
+            try {
+                if (conn.responseCode != 200 || !conn.contentType.orEmpty().lowercase().contains("text/html"))
+                    return@withContext null
+                val html = conn.inputStream.bufferedReader().use { reader ->
+                    val chars = CharArray(4096)
+                    val out = StringBuilder()
+                    while (out.length < 100_000) {
+                        val n = reader.read(chars, 0, minOf(chars.size, 100_000 - out.length))
+                        if (n <= 0) break
+                        out.append(chars, 0, n)
+                    }
+                    out.toString()
+                }
+                val clean = html
+                    .replace(Regex("<(script|style|nav|footer|header|svg)\\b[^>]*>[\\s\\S]*?</\\1>", RegexOption.IGNORE_CASE), " ")
+                    .replace(Regex("<[^>]+>"), " ")
+                    .replace(Regex("\\s+"), " ")
+                    .trim()
+                clean.take(1100).takeIf { it.length >= 100 }
+            } finally { conn.disconnect() }
+        }
     }
 
     private fun strip(html: String): String = html.replace(Regex("<[^>]+>"), "").replace("&amp;", "&").replace("&quot;", "\"")
