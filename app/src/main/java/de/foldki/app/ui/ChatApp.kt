@@ -102,6 +102,11 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withLink
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -998,9 +1003,42 @@ private fun Thoughts(text: String, thinking: Boolean, liveCpu: Int, thinkMs: Lon
     }
 }
 
+/** Linkify only the presentation. Never mutate the model output or copied source text. */
 @Composable
 private fun AnswerText(color: androidx.compose.ui.graphics.Color, text: String) {
-    SelectionContainer { Text(text, fontSize = 15.sp, lineHeight = 22.5.sp, color = color) }
+    val linkColor = FK.Accent
+    val annotated = remember(text, color, linkColor) {
+        buildAnnotatedString {
+            // Code fences are excluded so code samples keep their literal URLs.
+            val fences = Regex("\x60\x60\x60[\\s\\S]*?\x60\x60\x60")
+            val urls = Regex("https?://[^\\s<>\\[\\]\\x60]+")
+            var position = 0
+            fun appendLinked(segment: String) {
+                var last = 0
+                urls.findAll(segment).forEach { match ->
+                    val raw = match.value
+                    val url = raw.trimEnd('.', ',', ';', ':', '!', '?', ')')
+                    if (url.isNotEmpty()) {
+                        append(segment.substring(last, match.range.first))
+                        withLink(LinkAnnotation.Url(url)) {
+                            withStyle(SpanStyle(color = linkColor, textDecoration = androidx.compose.ui.text.style.TextDecoration.Underline)) {
+                                append(url)
+                            }
+                        }
+                        last = match.range.first + url.length
+                    }
+                }
+                append(segment.substring(last))
+            }
+            fences.findAll(text).forEach { fence ->
+                appendLinked(text.substring(position, fence.range.first))
+                append(fence.value)
+                position = fence.range.last + 1
+            }
+            appendLinked(text.substring(position))
+        }
+    }
+    SelectionContainer { Text(annotated, fontSize = 15.sp, lineHeight = 22.5.sp, color = color) }
 }
 
 /** Letter/PDF card in an answer (".doccard"): orange icon, name, kind, "Öffnen". */
