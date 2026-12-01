@@ -372,7 +372,7 @@ internal fun WebMode(vm: ChatViewModel, onOpen: (String) -> Unit, onClose: () ->
     var canBack by remember { mutableStateOf(false) }
     var repo by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
-    val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+    val clipboard = androidx.compose.ui.platform.LocalClipboard.current
     val focus = androidx.compose.ui.platform.LocalFocusManager.current
     BackHandler(enabled = canBack) { view?.goBack() }
 
@@ -424,11 +424,18 @@ internal fun WebMode(vm: ChatViewModel, onOpen: (String) -> Unit, onClose: () ->
                         if (st.isFocused && !editing) { editing = true; field = androidx.compose.ui.text.input.TextFieldValue(url, androidx.compose.ui.text.TextRange(0, url.length)) }
                     },
                 )
-                Box(Modifier.size(32.dp).clip(CircleShape).clickable { clipboard.setText(androidx.compose.ui.text.AnnotatedString(if (editing) field.text else "https://$url")); vm.notify("Kopiert") },
+                Box(Modifier.size(32.dp).clip(CircleShape).clickable {
+                    val copy = if (editing) field.text else "https://$url"
+                    scope.launch { clipboard.setClipEntry(androidx.compose.ui.platform.ClipEntry(android.content.ClipData.newPlainText("URL", copy))) }
+                    vm.notify("Kopiert")
+                },
                     contentAlignment = Alignment.Center) { Icon(Icons.Default.ContentCopy, "Kopieren", tint = FK.Muted, modifier = Modifier.size(17.dp)) }
                 Box(Modifier.size(32.dp).clip(CircleShape).clickable {
-                    val t = clipboard.getText()?.text.orEmpty()
-                    if (t.isNotBlank()) { editing = true; field = androidx.compose.ui.text.input.TextFieldValue(t, androidx.compose.ui.text.TextRange(t.length)) }
+                    scope.launch {
+                        val clip = clipboard.getClipEntry()?.clipData
+                        val t = if (clip != null && clip.itemCount > 0) clip.getItemAt(0).text?.toString().orEmpty() else ""
+                        if (t.isNotBlank()) { editing = true; field = androidx.compose.ui.text.input.TextFieldValue(t, androidx.compose.ui.text.TextRange(t.length)) }
+                    }
                 }, contentAlignment = Alignment.Center) { Icon(Icons.Default.ContentPaste, "Einfügen", tint = FK.Muted, modifier = Modifier.size(17.dp)) }
             }
             Spacer(Modifier.width(6.dp))

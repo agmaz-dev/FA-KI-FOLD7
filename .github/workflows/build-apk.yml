@@ -23,12 +23,11 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
-      # Gradle 8.14.3 + AGP 8.10.1 run on JDK 17. Java-25 class files in LiteRT-LM 0.20.0 are handled by
-      # the newer R8/D8 set in settings.gradle.kts, not by the JDK.
+      # Gradle 9.9 + AGP 9.5 on JDK 25 (Java 25 source/target, LiteRT-LM 0.20.0 ships Java-25 class files).
       - uses: actions/setup-java@v5
         with:
           distribution: temurin
-          java-version: "17"
+          java-version: "25"
 
       - uses: gradle/actions/setup-gradle@v4
 

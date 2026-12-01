@@ -1,6 +1,5 @@
 plugins {
     id("com.android.application")
-    id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
@@ -16,15 +15,15 @@ val npuNdk: String? = providers.gradleProperty("foldki.ndk").orNull?.takeIf { it
 
 android {
     namespace = "de.foldki.app"
-    compileSdk = 36
+    compileSdk = 37
     npuNdk?.let { ndkVersion = it }
 
     defaultConfig {
         applicationId = "de.foldki.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 65
-        versionName = "4.10.2"
+        versionCode = 66
+        versionName = "4.11.0"
         // Galaxy Z Fold7 and all current phones are 64-bit ARM; keeps the APK small.
         ndk { abiFilters += "arm64-v8a" }
         // GGUF models: llama.cpp (from FA Fold KI), always optimised, 16 KB pages, shared C++ runtime
@@ -64,8 +63,8 @@ android {
     }
 
     compileOptions {
-        sourceCompatibility = JavaVersion.VERSION_17
-        targetCompatibility = JavaVersion.VERSION_17
+        sourceCompatibility = JavaVersion.VERSION_25
+        targetCompatibility = JavaVersion.VERSION_25
     }
 
     buildFeatures { compose = true }
@@ -100,15 +99,9 @@ android {
     }
 }
 
-kotlin {
-    compilerOptions {
-        jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
-    }
-}
-
 dependencies {
-    implementation("androidx.javascriptengine:javascriptengine:1.0.0")
-    val composeBom = platform("androidx.compose:compose-bom:2025.06.00")
+    implementation("androidx.javascriptengine:javascriptengine:1.1.1")
+    val composeBom = platform("androidx.compose:compose-bom:2026.11.01")
     implementation(composeBom)
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.material3:material3")
@@ -116,41 +109,41 @@ dependencies {
     implementation("androidx.compose.ui:ui-tooling-preview")
     debugImplementation("androidx.compose.ui:ui-tooling")
 
-    implementation("androidx.core:core-ktx:1.16.0")
-    implementation("androidx.activity:activity-compose:1.10.1")
-    implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.9.1")
-    implementation("androidx.lifecycle:lifecycle-runtime-compose:2.9.1")
-    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
+    implementation("androidx.core:core-ktx:1.19.1")
+    implementation("androidx.activity:activity-compose:1.13.0")
+    implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.11.1")
+    implementation("androidx.lifecycle:lifecycle-runtime-compose:2.11.1")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
 
     // Gemini Nano on-device (ML Kit GenAI Prompt API, via Android AICore)
-    implementation("com.google.mlkit:genai-prompt:1.0.0-beta1")
+    implementation("com.google.mlkit:genai-prompt:1.0.0-beta5")
     // Live dictation (ab 4.9): ML Kit GenAI speech recognition on the phone, no Google window
-    implementation("com.google.mlkit:genai-speech-recognition:1.0.0-alpha1")
+    implementation("com.google.mlkit:genai-speech-recognition:1.0.0-alpha2")
     // Phonon voice (ab 4.9): calls libptts_ffi.so through JNA, like xn-ptts' PhononTTS.kt
-    implementation("net.java.dev.jna:jna:5.17.0@aar")
+    implementation("net.java.dev.jna:jna:5.19.1@aar")
 
-    // Optional Gemma 4 E2B on-device (LiteRT-LM). Pinned; needs Kotlin >= 2.3 (metadata 2.4).
+    // Optional Gemma 4 E2B on-device (LiteRT-LM). Pinned at 0.20.0 (Gemma 4 E4B); never downgrade.
     implementation("com.google.ai.edge.litertlm:litertlm-android:0.20.0")
 
     // Reading attachments: PDF text, OCR for photos/scans (offline), photo rotation
     implementation("com.tom-roush:pdfbox-android:2.0.27.0")
     implementation("com.google.mlkit:text-recognition:16.0.1")
-    implementation("androidx.exifinterface:exifinterface:1.4.1")
+    implementation("androidx.exifinterface:exifinterface:1.4.2")
 
     // Supertonic 3 voices (Elena, Tessa, Caleb) on-device
     implementation("com.microsoft.onnxruntime:onnxruntime-android:1.32.0")
 
     // Claude API (official Anthropic Java SDK)
-    implementation("com.anthropic:anthropic-java:3.8.0")
-    // GitHub access for Claude (same OkHttp version the Anthropic SDK already ships)
-    implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    implementation("com.anthropic:anthropic-java:3.9.0")
+    // GitHub access (OkHttp 5, binary compatible with the 4.x the Anthropic SDK was built against)
+    implementation("com.squareup.okhttp3:okhttp:5.5.1")
 
     // Fold/hinge position for the split view (on-device only)
     implementation("androidx.window:window:1.5.1")
 
     testImplementation("junit:junit:4.13.2")
     // Real org.json for JVM unit tests (android.jar only has stubs)
-    testImplementation("org.json:json:20240303")
+    testImplementation("org.json:json:20260814")
 }
 
 // NPU part: built once per CI run before the native libraries are packed (never fails the APK build).

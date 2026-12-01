@@ -82,10 +82,12 @@
 - GitHub-Nachfragen nur noch an echten Werkzeug-Spuren erkennen (nicht am bloßen Wort „GitHub“ in einer Antwort).
 - PDF-Bitte bis 160 Zeichen (`PDF_MAKE`), Datums-Platzhalter auch mit Zusatz („[Heutiges Datum einfügen, z. B. …]“), Speicher-Warnung erst unter der Hälfte des Bedarfs.
 
-## Build-Regeln (ab 4.10.2, 01.12.2026) – nicht ändern ohne Grund
+## Build-Regeln (ab 4.11.0, 01.12.2026) – nicht ändern ohne Grund
 - **LiteRT-LM bleibt `0.20.0`** (Gemma 4 E4B). Nie auf 0.18/0.19 zurück.
-- `litertlm-android-0.20.0` enthält Klassen mit Java-25-Bytecode (class file 69). Das in AGP 8.10.1 eingebaute D8 kann das nicht (`mergeExtDexRelease: Unsupported class file major version 69`). Lösung: neueres R8/D8 über `settings.gradle.kts` → `pluginManagement.buildscript` (`com.android.tools:r8:8.13.25`). Ohne diesen Block scheitert jeder Release-Build.
-- Gradle 8.14.3 + AGP 8.10.1 laufen auf **JDK 17** (Workflow `java-version: "17"`, Kotlin `jvmTarget` 17). JDK 25 im Workflow bricht Gradle 8.14 sofort ab (Builds #68–74).
+- Werkzeuge (Stand 01.12.2026, jeweils neueste stabile Version): **Gradle 9.9.3, AGP 9.5.3, Kotlin 2.4.21 (eingebautes Kotlin von AGP 9, kein `org.jetbrains.kotlin.android`), JDK 25, Java/Kotlin-Ziel 25**, compileSdk 37, Compose BOM 2026.11.01. Workflow `java-version: "25"`.
+- `jvmTarget` kommt bei eingebautem Kotlin aus `compileOptions.targetCompatibility` – kein eigener `kotlin { }`-Block.
+- `litertlm-android-0.20.0` enthält Java-25-Klassen (class file 69). Das D8 von AGP 9.5 kann das selbst; der frühere R8-8.13.25-Override in `settings.gradle.kts` (nötig mit AGP 8.10) ist entfernt. Mit AGP 8.x bräuchte man ihn wieder.
+- **targetSdk bleibt vorerst 36**: Mit 37 verlangt Android 17 die Laufzeit-Berechtigung `ACCESS_LOCAL_NETWORK` für Verbindungen ins WLAN – ohne Abfrage in der App ginge der PC-Server (LM Studio/Ollama) nicht mehr. Erst Berechtigung einbauen, dann 37.
 - Workflow: Push = Build + Unit-Tests + Artefakt (1 Tag); **GitHub-Release nur mit `[release]` in der Commit-Nachricht oder per „Run workflow“**. Neuer Push bricht den alten Lauf desselben Branches ab; `*.md` und `design/` lösen keinen Build aus.
 - Arbeitsbranch `ccr-c80f9e67-o2l9x8` enthält seit 4.10.2 auch alles aus `fix/litert-020-gemma-e4b` (4.9.2–4.10.1: JavaScript-Prüfung, Gemma-Bildeingabe + OCR, Text-Integrität, Premium-Modellzentrale).
 
