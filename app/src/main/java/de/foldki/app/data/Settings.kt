@@ -176,6 +176,10 @@ class Settings(context: Context) {
     var driveEnabled: Boolean
         get() = prefs.getBoolean("drive_enabled", false)
         set(v) = prefs.edit().putBoolean("drive_enabled", v).apply()
+    /** Ab 4.11.1: Drive changes (also deleting to the trash) without asking first – the user's choice, default off. */
+    var driveAutoApprove: Boolean
+        get() = prefs.getBoolean("drive_auto_approve", false)
+        set(v) = prefs.edit().putBoolean("drive_auto_approve", v).apply()
 
     /** MCP-Werkzeuge: one own tool server (Streamable HTTP), only on this device. */
     var mcpEnabled: Boolean

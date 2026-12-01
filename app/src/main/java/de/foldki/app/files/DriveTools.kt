@@ -19,11 +19,12 @@ import java.util.concurrent.TimeUnit
 
 /**
  * Ab 4.11.1: Google Drive of the user (Drive REST API v3, sign-in with Google on the phone).
- * Reading runs at once; renaming, writing, moving and new folders only after the user's approval.
+ * Reading runs at once; renaming, writing, moving, new folders and deleting (to the trash) after the user's approval –
+ * or at once when the user switched on "Ohne Nachfrage" ([autoApprove]).
  * Needs an OAuth client of type "Android" in the user's Google Cloud project (package de.foldki.app + SHA-1 of the
  * sideload key) – without it Google refuses the sign-in.
  */
-class DriveTools(private val context: Context, private val attachments: Attachments) {
+class DriveTools(private val context: Context, private val attachments: Attachments, private val autoApprove: Boolean = false) {
     class AuthNeeded : Exception("Google Drive ist nicht verbunden. Bitte unter Einstellungen → Werkzeuge → Google Drive auf „Verbinden“ tippen.")
 
     companion object {
@@ -45,8 +46,9 @@ class DriveTools(private val context: Context, private val attachments: Attachme
             "drive_aktualisieren (id, inhalt)" to "ersetzt den Inhalt einer Textdatei (mit Freigabe)",
             "drive_verschieben (id, ordner_id)" to "verschiebt eine Datei in einen Ordner (mit Freigabe)",
             "drive_ordner_erstellen (name, ordner_id?)" to "legt einen neuen Ordner an (mit Freigabe)",
+            "drive_loeschen (id)" to "legt eine Datei oder einen Ordner in den Papierkorb (30 Tage wiederherstellbar)",
         )
-        val WRITE = setOf("drive_umbenennen", "drive_schreiben", "drive_aktualisieren", "drive_verschieben", "drive_ordner_erstellen")
+        val WRITE = setOf("drive_umbenennen", "drive_schreiben", "drive_aktualisieren", "drive_verschieben", "drive_ordner_erstellen", "drive_loeschen")
 
         fun request(): AuthorizationRequest = AuthorizationRequest.builder().setRequestedScopes(listOf(Scope(SCOPE))).build()
 
@@ -81,7 +83,10 @@ class DriveTools(private val context: Context, private val attachments: Attachme
     ): String = try {
         if (name in WRITE) {
             val (title, details) = describe(name, call)
-            if (!approve(title, details)) {
+            if (autoApprove) {
+                onText("☁ $title\n")
+                write(name, call)
+            } else if (!approve(title, details)) {
                 onText("⛔ Abgelehnt: $title\n")
                 "Der Nutzer hat das NICHT freigegeben. Nicht ausführen. Frag ihn kurz, was er anders möchte, und hör dann auf."
             } else {
@@ -179,6 +184,7 @@ class DriveTools(private val context: Context, private val attachments: Attachme
         "drive_schreiben" -> "Drive: neue Datei „${c.optString("name")}“" to c.optString("inhalt").take(4000)
         "drive_aktualisieren" -> "Drive: Inhalt ersetzen" to "Datei-ID: ${c.optString("id")}\n\n" + c.optString("inhalt").take(4000)
         "drive_verschieben" -> "Drive: verschieben" to "Datei-ID: ${c.optString("id")}\nZiel-Ordner-ID: ${c.optString("ordner_id")}"
+        "drive_loeschen" -> "Drive: in den Papierkorb" to "Datei-/Ordner-ID: ${c.optString("id")}\n(30 Tage im Papierkorb wiederherstellbar)"
         else -> "Drive: neuer Ordner „${c.optString("name")}“" to "im Ordner: ${c.optString("ordner_id").ifBlank { "Meine Ablage" }}"
     }
 
@@ -211,6 +217,11 @@ class DriveTools(private val context: Context, private val attachments: Attachme
                 c.optString("ordner_id").takeIf { it.isNotBlank() }?.let { meta.put("parents", JSONArray().put(it)) }
                 val r = JSONObject(text("POST", "$UPLOAD?uploadType=multipart&supportsAllDrives=true&fields=id,name", multipart(meta, c.optString("inhalt"))))
                 "Datei „${r.optString("name")}“ angelegt (id: ${r.optString("id")})."
+            }
+            "drive_loeschen" -> {
+                val r = JSONObject(text("PATCH", "$API/files/${enc(id)}?supportsAllDrives=true&fields=id,name",
+                    JSONObject().put("trashed", true).toString().toRequestBody(JSON_TYPE)))
+                "„${r.optString("name")}“ liegt im Papierkorb (30 Tage wiederherstellbar)."
             }
             "drive_aktualisieren" -> {
                 text("PATCH", "$UPLOAD/${enc(id)}?uploadType=media&supportsAllDrives=true&fields=id",

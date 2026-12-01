@@ -62,7 +62,7 @@ class GemmaGitHubAgent(
             if (drive) {
                 append("\n\nGoogle-Drive-Werkzeuge (Drive des Nutzers; Dateien über ihre id ansprechen, die id steht in den Suchergebnissen):")
                 de.foldki.app.files.DriveTools.SPECS.forEach { (n, d) -> append("\n- ").append(n).append(": ").append(d) }
-                append("\nSuche zuerst mit drive_suche oder drive_liste, dann drive_lesen mit der id. Ändern nur mit den Werkzeugen, die Freigabe zeigt die App.")
+                append("\nSuche zuerst mit drive_suche oder drive_liste, dann drive_lesen mit der id. Ordner haben auch eine id und lassen sich genauso umbenennen, verschieben und löschen.")
             }
             if (mcpTools.isNotEmpty()) {
                 append("\n\nWerkzeuge vom eigenen Server").append(if (mcpName.isBlank()) "" else " „$mcpName“").append(" (Angaben direkt neben \"name\"):")

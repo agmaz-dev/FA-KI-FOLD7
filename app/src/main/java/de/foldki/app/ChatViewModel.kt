@@ -1067,7 +1067,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                             GemmaGitHubAgent(
                                 fn, if (settings.githubEnabled && (ghTask || !(fileTask || driveTask))) settings.githubToken else "", mcp?.first, mcp?.second.orEmpty(), settings.mcpName,
                                 files = if (settings.sharedFolders.isNotEmpty() && (fileTask || !driveTask)) de.foldki.app.files.FolderTools(getApplication<Application>(), settings.sharedFolders, attachments) else null,
-                                drive = if (settings.driveEnabled && (driveTask || !fileTask)) de.foldki.app.files.DriveTools(getApplication<Application>(), attachments) else null,
+                                drive = if (settings.driveEnabled && (driveTask || !fileTask)) de.foldki.app.files.DriveTools(getApplication<Application>(), attachments, settings.driveAutoApprove) else null,
                             ).run(
                                 baseSystem = systemWithContext(conv.instruction), question = prompt,
                                 onText = { t -> editMessage(conv.id, botMsg.id) { it.copy(text = it.text + t) } },
@@ -1639,7 +1639,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             if (settings.webSearch) append("\n- im Internet suchen und Webseiten lesen: Die App sucht selbst und gibt dir die Treffer mit Links. Links in deinen Antworten sind für den Nutzer anklickbar – schreibe sie als [Name](https://vollständige-adresse), z. B. [idealo](https://www.idealo.de/…). Sag nie, du könntest nicht im Internet suchen oder keine Links schicken. Steht keine Suche dabei, sag dem Nutzer, er soll z. B. „such im Internet …“ schreiben.")
             else append("\n- im Internet suchen, wenn der Nutzer den Schalter „Websuche“ einschaltet (gerade aus).")
             if (settings.githubEnabled && settings.githubToken.isNotBlank()) append("\n- auf GitHub arbeiten (Repos lesen, Code ändern, Builds prüfen), wenn der Nutzer GitHub, ein Repo oder Code erwähnt.")
-            if (settings.driveEnabled) append("\n- im Google Drive des Nutzers Dateien suchen, lesen, anlegen, umbenennen und verschieben (Änderungen nur mit Freigabe), wenn der Nutzer Google Drive erwähnt.")
+            if (settings.driveEnabled) append("\n- im Google Drive des Nutzers Dateien und Ordner suchen, lesen, anlegen, umbenennen, verschieben und löschen (Papierkorb), wenn der Nutzer Google Drive erwähnt.")
             if (settings.sharedFolders.isNotEmpty()) append("\n- in freigegebenen Ordnern auf dem Handy Dateien suchen und lesen (").append(settings.sharedFolders.joinToString { de.foldki.app.files.FolderTools.folderName(it) }).append("), wenn der Nutzer nach Dateien, Ordnern oder Unterlagen auf dem Handy fragt.")
             if (mcpReady()) append("\n- Werkzeuge vom eigenen Server „").append(settings.mcpName.ifBlank { "MCP" }).append("“ benutzen, wenn der Nutzer Werkzeuge oder den Server erwähnt.")
             append("\n- Antworten vorlesen und Sprache erkennen.")

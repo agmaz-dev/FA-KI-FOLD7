@@ -479,7 +479,7 @@ private fun ToolsPage(vm: ChatViewModel, ui: UiState, ghToken: String, open: (St
         GroupDivider()
         val driveStatus by vm.driveStatus.collectAsStateWithLifecycle()
         var driveOn by remember { mutableStateOf(vm.settings.driveEnabled) }
-        SettingRow("Google Drive", if (driveOn) "lesen sofort · ändern mit Freigabe" else driveStatus,
+        SettingRow("Google Drive", if (driveOn) "lesen, ordnen, schreiben, löschen" else driveStatus,
             leading = { Tile(Icons.Default.CloudQueue, FK.T2) }, onClick = { open("drive") }) {
             FkToggle(driveOn, { on -> if (on && !vm.settings.driveEnabled) open("drive") else { driveOn = on; vm.setDriveEnabled(on) } })
         }
@@ -574,20 +574,24 @@ private fun DrivePage(vm: ChatViewModel) {
     val consent = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { res -> vm.driveAuthResult(res.data) }
     PageHeader(
         Icons.Default.CloudQueue, FK.T2, status,
-        "Die KI sucht und liest in deinem Google Drive (PDF, Google Docs, Tabellen, Word, Fotos). Umbenennen, neue Dateien, " +
-            "Inhalt ersetzen, Verschieben und neue Ordner nur nach deiner Freigabe. Schreib z. B. „Such im Drive die Steuerbescheide“.",
+        "Die KI sucht, liest und ordnet dein Google Drive: PDF, Google Docs, Tabellen, Word, Fotos lesen; Dateien und Ordner " +
+            "umbenennen, verschieben, anlegen, beschreiben und löschen. Schreib z. B. „Sortier im Drive alle Rechnungen in den Ordner Firma“.",
     )
     Spacer(Modifier.height(14.dp))
     FkButton(if (vm.settings.driveEnabled) "Erneut verbinden" else "Mit Google Drive verbinden") {
         vm.connectDrive { pi -> runCatching { consent.launch(IntentSenderRequest.Builder(pi.intentSender).build()) } }
     }
+    var auto by remember { mutableStateOf(vm.settings.driveAutoApprove) }
     SectionLabel("Was darf Fold KI?")
     Group {
-        SettingRow("Suchen und lesen", "sofort, ohne Nachfrage", leading = { Tile(Icons.Default.Visibility, FK.T3) }) { FkToggle(true, {}, enabled = false) }
+        SettingRow("Suchen und lesen", "immer, ohne Nachfrage", leading = { Tile(Icons.Default.Visibility, FK.T3) }) { FkToggle(true, {}, enabled = false) }
         GroupDivider()
-        SettingRow("Umbenennen, schreiben, verschieben", "immer mit deiner Freigabe", leading = { Tile(Icons.Default.Check, FK.T1) }) { FkToggle(true, {}, enabled = false) }
+        SettingRow("Umbenennen, schreiben, verschieben, Ordner, löschen", "Dateien und Ordner · gelöscht = 30 Tage im Papierkorb", leading = { Tile(Icons.Default.Check, FK.T1) }) { FkToggle(true, {}, enabled = false) }
         GroupDivider()
-        SettingRow("Löschen", "nicht möglich", leading = { Tile(Icons.Default.Close, FK.T5) }) { FkToggle(false, {}, enabled = false) }
+        SettingRow("Ohne Nachfrage ausführen", if (auto) "Änderungen sofort, ohne Freigabe-Fenster" else "aus = vor jeder Änderung fragt die App",
+            leading = { Tile(Icons.Default.Close, FK.T5) }) {
+            FkToggle(auto, { on -> auto = on; vm.settings.driveAutoApprove = on })
+        }
     }
     Note(
         "Einmalig nötig: Im eigenen Google-Cloud-Projekt die Drive-API einschalten und einen OAuth-Client vom Typ Android anlegen – " +
