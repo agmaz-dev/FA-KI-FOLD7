@@ -1010,8 +1010,8 @@ private fun AnswerText(color: androidx.compose.ui.graphics.Color, text: String) 
     val annotated = remember(text, color, linkColor) {
         buildAnnotatedString {
             // Code fences are excluded so code samples keep their literal URLs.
-            val fences = Regex("\x60\x60\x60[\\s\\S]*?\x60\x60\x60")
-            val urls = Regex("https?://[^\\s<>\\[\\]\\x60]+")
+            val fences = Regex("```[\\s\\S]*?```")
+            val urls = Regex("https?://[^\\s<>\\[\\]`]+")
             var position = 0
             fun appendLinked(segment: String) {
                 var last = 0
