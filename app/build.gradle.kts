@@ -55,6 +55,9 @@ android {
         }
     }
 
+    // AGP 9 creates unit tests only for the tested build type; the CI runs them on release (testReleaseUnitTest).
+    testBuildType = "release"
+
     buildTypes {
         release {
             isMinifyEnabled = false
