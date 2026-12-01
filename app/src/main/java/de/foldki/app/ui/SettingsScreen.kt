@@ -1,6 +1,9 @@
 package de.foldki.app.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.material.icons.filled.Folder
 import androidx.compose.foundation.background
 import androidx.compose.ui.draw.clip
 import androidx.compose.material.icons.filled.Build
@@ -134,7 +137,7 @@ fun SettingsScreen(vm: ChatViewModel, ui: UiState, startPage: String? = null, on
         "nano" -> "Gemini Nano"; "models" -> "Modelle"; "hf" -> "Erkunden"; "claude" -> "Claude (online)"; "github" -> "GitHub"
         "sender" -> "Absender & Unterschrift"; "voice" -> "Stimme & Sprache"; "brief" -> "Tagesstart"
         "system" -> "Systemanweisung"; "memory" -> "Gedächtnis"; "report" -> "Fehlerbericht"
-        "server" -> "PC-Server"; "history" -> "Verlauf"; "saved" -> "Verlauf"; "s3" -> "S3-Sicherung"; "compute" -> "Rechnen auf"; "gpu" -> "GPU-Anteil"; "instructions" -> "Meine Anweisungen"; "tools" -> "Werkzeuge"; "mcp" -> "MCP-Werkzeuge"
+        "server" -> "PC-Server"; "history" -> "Verlauf"; "saved" -> "Verlauf"; "s3" -> "S3-Sicherung"; "compute" -> "Rechnen auf"; "gpu" -> "GPU-Anteil"; "instructions" -> "Meine Anweisungen"; "tools" -> "Werkzeuge"; "mcp" -> "MCP-Werkzeuge"; "folders" -> "Ordner auf dem Handy"
         "connections" -> "Verbindungen"
         else -> "Einstellungen"
     }
@@ -193,6 +196,7 @@ fun SettingsScreen(vm: ChatViewModel, ui: UiState, startPage: String? = null, on
                         "server" -> ServerPage(vm, ui)
                         "tools" -> ToolsPage(vm, ui, ghToken) { page = it }
                         "mcp" -> McpPage(vm)
+                        "folders" -> FoldersPage(vm)
                         "s3" -> S3Page(vm)
                         "compute" -> ComputePage(vm, ui)
                         "gpu" -> GpuPage(vm)
@@ -465,6 +469,10 @@ private fun ToolsPage(vm: ChatViewModel, ui: UiState, ghToken: String, open: (St
         SettingRow("Tagesstart", "Kalender und offene Punkte", leading = { Tile(Icons.Default.StarBorder, FK.T5) }, onClick = { open("brief") }) {
             FkToggle(brief, { on -> brief = on; vm.setDailyBrief(on) })
         }
+        GroupDivider()
+        val folderCount = vm.settings.sharedFolders.size
+        SettingRow("Ordner auf dem Handy", if (folderCount == 0) "keine Ordner freigegeben" else "$folderCount freigegeben · nur lesen",
+            leading = { Tile(Icons.Default.Folder, FK.T4) }, onClick = { open("folders") })
     }
     SectionLabel("Erweitert")
     Group {
@@ -547,6 +555,41 @@ private fun ClaudePage(key: String, setKey: (String) -> Unit, model: String, set
             }
         }
     }
+}
+
+/** Ab 4.11.1: folders on the phone the AI may search and read (Android folder picker, read only). */
+@Composable
+private fun FoldersPage(vm: ChatViewModel) {
+    var folders by remember { mutableStateOf(vm.settings.sharedFolders) }
+    val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        if (uri != null) { vm.addSharedFolder(uri); folders = vm.settings.sharedFolders }
+    }
+    PageHeader(
+        Icons.Default.Folder, FK.T4,
+        if (folders.isEmpty()) "Keine Ordner freigegeben" else if (folders.size == 1) "1 Ordner freigegeben" else "${folders.size} Ordner freigegeben",
+        "Die KI darf nur in diesen Ordnern und ihren Unterordnern suchen und Dateien lesen – Text, PDF, Word und Fotos (Texterkennung). " +
+            "Sie ändert oder löscht nichts. Frag z. B. „Such in meinen Downloads die letzte Rechnung“.",
+    )
+    SectionLabel("Freigegeben")
+    Group {
+        if (folders.isEmpty()) Note("Noch kein Ordner. Tippe unten auf „Ordner freigeben“.", Modifier.padding(16.dp))
+        folders.forEachIndexed { i, f ->
+            if (i > 0) GroupDivider()
+            SettingRow(de.foldki.app.files.FolderTools.folderName(f), "nur lesen", leading = { Tile(Icons.Default.Folder, FK.T4) }) {
+                Box(Modifier.size(36.dp).clip(RoundedCornerShape(10.dp)).clickable { vm.removeSharedFolder(f); folders = vm.settings.sharedFolders },
+                    contentAlignment = Alignment.Center) {
+                    Icon(Icons.Default.Close, "Freigabe entfernen", tint = FK.Muted, modifier = Modifier.size(18.dp))
+                }
+            }
+        }
+    }
+    Spacer(Modifier.height(14.dp))
+    FkButton("Ordner freigeben") { runCatching { pick.launch(null) }.onFailure { vm.notify("Ordnerauswahl ließ sich nicht öffnen.") } }
+    Note(
+        "Android zeigt dir dazu die eigene Ordnerauswahl. Nicht freigeben lassen sich der ganze Speicher und die Ordner anderer Apps (das erlaubt Android nicht). " +
+            "Die Freigabe nimmst du hier mit dem Kreuz wieder zurück.",
+        Modifier.padding(start = 14.dp, end = 14.dp, top = 12.dp),
+    )
 }
 
 /** "MCP-Werkzeuge": one own tool server (Streamable HTTP). Read-only tools run at once, all others need "Freigeben". */

@@ -98,6 +98,12 @@ data class Approval(val title: String, val details: String)
 private val GITHUB_STRONG = Regex("github|\\brepo(s|sitor(y|ys|ies|ium|ien))?\\b|pull ?request|\\bcommit|\\bapk\\b", RegexOption.IGNORE_CASE)
 
 /** GitHub tasks (go to the local model with GitHub tools when a token is set). */
+/** Ab 4.11.1: places on the phone – always a task for the folder tools. */
+private val FILE_PLACE = Regex("\\b(auf (meinem|dem|mein) handy|im handy|im speicher|in meinen (dateien|ordnern|dokumenten|downloads)|download-?ordner|im ordner|in (dem|den) ordnern?|freigegebenen? ordner)\\b")
+/** Ab 4.11.1: things in folders … */
+private val FILE_THING = Regex("\\b(dateien?|ordner|downloads?|unterlagen|rechnungen?|scans?|pdfs?|dokumente|kontoausz\\w*|vertr(ag|äge)|bescheide?)\\b")
+/** … together with looking for or reading them. */
+private val FILE_ACTION = Regex("\\b(such\\w*|find\\w*|lies|les\\w*|öffne\\w*|zeig\\w*|list\\w*|welche|was steht|gibt es|hab ich|habe ich|wo (ist|sind|liegt|liegen)|durchsuch\\w*|schau\\w*|guck\\w*|neueste\\w*|letzte\\w*)\\b")
 private val GITHUB_WORDS = Regex(
     "git ?hub|gitup|git-hub|\\bre+p+o+s?\\b|\\bre+posts?\\b|\\bripos?\\b|\\brepo(s|sitor(y|ys|ies|ium|ien))?\\b|pull ?request|\\bcommit|\\bbranch|workflow|\\bapk\\b|programmier|quellcode|\\bcode\\b|" +
         "\\bbuild\\b|bauen? (die|eine|mir eine) app|app bauen|kotlin|gradle",
@@ -1036,11 +1042,12 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                 if (imageFiles.isNotEmpty() && !visionModel) notify("Dieses Modell erhält aktuell nur OCR-Text aus Bildern. Für Bildverständnis Gemma E4B/E2B wählen.")
                 val ghTask = visionImages.isEmpty() && !exact && !diagnostic && settings.githubEnabled && isGitHubTask(prompt, history)
                 val mcpTask = visionImages.isEmpty() && !exact && !diagnostic && mcpReady() && isMcpTask(prompt, history)
-                if (ghTask || mcpTask) {
+                val fileTask = visionImages.isEmpty() && !exact && !diagnostic && pendingFiles.isEmpty() && settings.sharedFolders.isNotEmpty() && isFileTask(prompt, history)
+                if (ghTask || mcpTask || fileTask) {
                     // Tools (GitHub, own MCP server) with every model except Gemini Nano: LiteRT, GGUF and the PC server.
                     if (useNano || act.isBlank()) {
                         editMessage(conv.id, botMsg.id) {
-                            it.copy(text = "Für Werkzeuge (GitHub, MCP) bitte unter Menü → Modelle ein heruntergeladenes Modell oder den PC-Server wählen. " +
+                            it.copy(text = "Für Werkzeuge (GitHub, MCP, Ordner auf dem Handy) bitte unter Menü → Modelle ein heruntergeladenes Modell oder den PC-Server wählen. " +
                                 "Gemini Nano kann keine Werkzeuge benutzen.")
                         }
                     } else {
@@ -1054,7 +1061,10 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                             null
                         }
                         val runAgent: suspend (SessionFn) -> Unit = { fn ->
-                            GemmaGitHubAgent(fn, if (settings.githubEnabled) settings.githubToken else "", mcp?.first, mcp?.second.orEmpty(), settings.mcpName).run(
+                            GemmaGitHubAgent(
+                                fn, if (settings.githubEnabled && (ghTask || !fileTask)) settings.githubToken else "", mcp?.first, mcp?.second.orEmpty(), settings.mcpName,
+                                files = if (settings.sharedFolders.isNotEmpty()) de.foldki.app.files.FolderTools(getApplication<Application>(), settings.sharedFolders, attachments) else null,
+                            ).run(
                                 baseSystem = systemWithContext(conv.instruction), question = prompt,
                                 onText = { t -> editMessage(conv.id, botMsg.id) { it.copy(text = it.text + t) } },
                                 approve = { title, details -> askApproval(title, details) },
@@ -1381,6 +1391,29 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         if (settings.pdfEnabled) openPreview(DocumentParser.parse(answer.text).document ?: DocumentParser.display(answer.text))
     }
 
+    // ---- Ordner auf dem Handy (ab 4.11.1) ----
+    /** File task: files/folders on the phone are named, or the chat already works with the folder tools. */
+    private fun isFileTask(prompt: String, history: List<ChatMessage>): Boolean {
+        val p = prompt.lowercase()
+        if (FILE_PLACE.containsMatchIn(p)) return true
+        if (FILE_THING.containsMatchIn(p) && FILE_ACTION.containsMatchIn(p)) return true
+        if (settings.sharedFolders.any { f -> de.foldki.app.files.FolderTools.folderName(f).lowercase().let { it.length >= 3 && p.contains(it) } }) return true
+        return prompt.length <= 80 && history.takeLast(4).any { m -> m.role == Role.ASSISTANT && m.text.contains("🗂 ") }
+    }
+
+    /** Shares a folder chosen in Android's folder picker (read access survives restarts). */
+    fun addSharedFolder(uri: android.net.Uri) {
+        runCatching { getApplication<Application>().contentResolver.takePersistableUriPermission(uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+            .onFailure { notify("Ordner konnte nicht freigegeben werden: ${it.message}"); return }
+        settings.sharedFolders = settings.sharedFolders + uri.toString()
+        notify("Ordner „${de.foldki.app.files.FolderTools.folderName(uri.toString())}“ freigegeben")
+    }
+
+    fun removeSharedFolder(uri: String) {
+        runCatching { getApplication<Application>().contentResolver.releasePersistableUriPermission(android.net.Uri.parse(uri), android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+        settings.sharedFolders = settings.sharedFolders - uri
+    }
+
     // ---- MCP-Werkzeuge (own tool server) ----
     private fun mcpReady(): Boolean = settings.mcpEnabled && settings.mcpUrl.isNotBlank()
 
@@ -1550,6 +1583,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             if (settings.webSearch) append("\n- im Internet suchen und Webseiten lesen: Die App sucht selbst und gibt dir die Treffer mit Links. Links in deinen Antworten sind für den Nutzer anklickbar – schreibe sie als [Name](https://vollständige-adresse), z. B. [idealo](https://www.idealo.de/…). Sag nie, du könntest nicht im Internet suchen oder keine Links schicken. Steht keine Suche dabei, sag dem Nutzer, er soll z. B. „such im Internet …“ schreiben.")
             else append("\n- im Internet suchen, wenn der Nutzer den Schalter „Websuche“ einschaltet (gerade aus).")
             if (settings.githubEnabled && settings.githubToken.isNotBlank()) append("\n- auf GitHub arbeiten (Repos lesen, Code ändern, Builds prüfen), wenn der Nutzer GitHub, ein Repo oder Code erwähnt.")
+            if (settings.sharedFolders.isNotEmpty()) append("\n- in freigegebenen Ordnern auf dem Handy Dateien suchen und lesen (").append(settings.sharedFolders.joinToString { de.foldki.app.files.FolderTools.folderName(it) }).append("), wenn der Nutzer nach Dateien, Ordnern oder Unterlagen auf dem Handy fragt.")
             if (mcpReady()) append("\n- Werkzeuge vom eigenen Server „").append(settings.mcpName.ifBlank { "MCP" }).append("“ benutzen, wenn der Nutzer Werkzeuge oder den Server erwähnt.")
             append("\n- Antworten vorlesen und Sprache erkennen.")
             append("\nSag nie, dass du etwas nicht kannst, was die App kann.")

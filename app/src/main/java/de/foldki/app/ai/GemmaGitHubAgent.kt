@@ -11,7 +11,7 @@ import org.json.JSONObject
 typealias SessionFn = suspend (system: String, first: String, maxSteps: Int, onTurn: suspend (String) -> String?) -> Int
 
 /**
- * Tools for every model on the phone and on the PC server (GitHub and the own MCP server; not Gemini Nano): the model asks
+ * Tools for every model on the phone and on the PC server (GitHub, the own MCP server and – ab 4.11.1 – shared phone folders; not Gemini Nano): the model asks
  * for a tool with one line "WERKZEUG: {json}", the app runs it (changes only after the user's approval) and sends the
  * result back. [session] comes from the engine that answers (LiteRT, GGUF/llama.cpp or PC server).
  */
@@ -21,6 +21,7 @@ class GemmaGitHubAgent(
     private val mcp: McpClient? = null,
     private val mcpTools: List<McpClient.Tool> = emptyList(),
     private val mcpName: String = "",
+    private val files: de.foldki.app.files.FolderTools? = null,
 ) {
     private val tools: GitHubTools? = githubToken.takeIf { it.isNotBlank() }?.let { GitHubTools(GitHubApi(it)) }
 
@@ -29,7 +30,7 @@ class GemmaGitHubAgent(
         private const val RESULT_CHARS = 1500 // small models: keep each result short
 
         /** Instruction with the tool list; [github] = GitHub tools, [mcpTools] = tools of the own server. */
-        fun system(base: String, github: Boolean = true, mcpTools: List<McpClient.Tool> = emptyList(), mcpName: String = "", question: String = ""): String = buildString {
+        fun system(base: String, github: Boolean = true, mcpTools: List<McpClient.Tool> = emptyList(), mcpName: String = "", question: String = "", files: Boolean = false): String = buildString {
             if (base.isNotBlank()) append(base.trim().take(2400)).append("\n\n")
             append(
                 """
@@ -51,6 +52,11 @@ class GemmaGitHubAgent(
                     append(": ").append(s.description.take(110))
                 }
                 if ("write_files" in names) append("\nwrite_files: \"files\" ist eine Liste von {\"path\":…, \"content\":…}.")
+            }
+            if (files) {
+                append("\n\nDatei-Werkzeuge (freigegebene Ordner auf dem Handy des Nutzers, nur lesen; Pfade wie \"Download/Rechnung.pdf\"):")
+                de.foldki.app.files.FolderTools.SPECS.forEach { (n, d) -> append("\n- ").append(n).append(": ").append(d) }
+                append("\nSuche zuerst mit datei_suche oder datei_liste, dann lies die passende Datei mit datei_lesen.")
             }
             if (mcpTools.isNotEmpty()) {
                 append("\n\nWerkzeuge vom eigenen Server").append(if (mcpName.isBlank()) "" else " „$mcpName“").append(" (Angaben direkt neben \"name\"):")
@@ -129,7 +135,7 @@ class GemmaGitHubAgent(
         var forced = false
         val seen = HashMap<String, Int>()
         var stop = false
-        val steps = session(system(baseSystem, tools != null, mcpTools, mcpName, question), question, MAX_STEPS) { answer ->
+        val steps = session(system(baseSystem, tools != null, mcpTools, mcpName, question, files != null), question, MAX_STEPS) { answer ->
             if (stop) return@session null
             val call = parseCall(answer)
             val before = (if (call != null) answer.substringBefore("WERKZEUG:") else answer).trim()
@@ -163,6 +169,8 @@ class GemmaGitHubAgent(
                         onText(GitHubTools.progress("wait", call) + "\n"); delay(s * 1000L); "$s Sekunden gewartet."
                     }
                     name.startsWith(McpClient.PREFIX) -> runMcp(name.removePrefix(McpClient.PREFIX), call, onText, approve)
+                    name.startsWith(de.foldki.app.files.FolderTools.PREFIX) ->
+                        files?.let { f -> withContext(Dispatchers.IO) { f.run(name, call, onText) } } ?: "Fehler: Es sind keine Ordner freigegeben."
                     tools == null -> "Fehler: GitHub ist nicht verbunden (Einstellungen → GitHub)."
                     name in GitHubTools.WRITE_NAMES -> {
                         val (title, details) = GitHubTools.describe(name, call)
@@ -187,7 +195,7 @@ class GemmaGitHubAgent(
             }
             // The real result goes into the error report, so it is visible what the model got.
             de.foldki.app.data.DebugLog.write("Werkzeug $name → " + result.replace("\n", "⏎").take(700))
-            "ERGEBNIS (echte Daten von der App):\n" + GitHubTools.cap(result, RESULT_CHARS) +
+            "ERGEBNIS (echte Daten von der App):\n" + GitHubTools.cap(result, if (name == "datei_lesen") de.foldki.app.files.FolderTools.READ_CHARS + 300 else RESULT_CHARS) +
                 "\n\nNutze nur diese Daten. Nächstes Werkzeug oder fertige Antwort auf Deutsch."
         }
         if (steps >= MAX_STEPS) onText("\n(Nach $MAX_STEPS Schritten angehalten – sag „weiter“, dann mache ich weiter.)")

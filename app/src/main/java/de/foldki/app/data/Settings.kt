@@ -167,6 +167,11 @@ class Settings(context: Context) {
         get() = prefs.getBoolean("app_context", true)
         set(v) = prefs.edit().putBoolean("app_context", v).apply()
 
+    /** Ab 4.11.1: folders on the phone the user shared with the AI (Android folder picker, tree URIs with persisted read access). */
+    var sharedFolders: List<String>
+        get() = runCatching { org.json.JSONArray(prefs.getString("shared_folders", "[]") ?: "[]").let { a -> (0 until a.length()).map { a.getString(it) } } }.getOrDefault(emptyList())
+        set(v) = prefs.edit().putString("shared_folders", org.json.JSONArray(v.distinct()).toString()).apply()
+
     /** MCP-Werkzeuge: one own tool server (Streamable HTTP), only on this device. */
     var mcpEnabled: Boolean
         get() = prefs.getBoolean("mcp_enabled", false)
