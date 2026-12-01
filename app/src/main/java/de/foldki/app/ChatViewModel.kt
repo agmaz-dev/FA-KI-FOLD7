@@ -145,7 +145,7 @@ private val ABOUT_AI = Regex("\\b(du|dir|dich|dein\\w*)\\b|\\b(deine|die|eure) a
 /** Writing, translating and calculating tasks: the model does them itself, no search. */
 private val OWN_TASK = Regex("^(bitte )?(schreib|formulier|dicht|erfind|übersetz|rechne|korrigier|verbesser|kürz|umformulier)", RegexOption.IGNORE_CASE)
 /** Text in front of web results: the model uses them only if they fit and does not talk about the search. */
-private const val WEB_INTRO = "Hintergrund aus dem Internet (nur verwenden, wenn es zur Frage passt; nicht erwähnen, dass gesucht wurde):\n"
+private const val WEB_INTRO = "Suchergebnisse aus dem Internet (nicht automatisch verifiziert). Beantworte die konkrete Nutzerfrage anhand passender Treffer. Bei Produktsuchen prüfe Modell, Chip, RAM und Zustand einzeln; nenne nur Preise, Händler und Verfügbarkeit, die tatsächlich in den Treffern stehen. Erfinde keine Preise, Angebote oder Verfügbarkeit. Unpassende Treffer nicht als passende Angebote ausgeben. Wenn Preise fehlen, sage ausdrücklich, dass keine verifizierten Preise vorliegen. Nenne konkrete passende Fundstellen statt allgemeiner Kaufberatung. Suchtreffer können veraltet sein.\n"
 /** Filler words removed from a web query. */
 private val FILLER = Regex("\\b(bitte|kannst du|könntest du|kann man|mal|mir|uns|such(e|en)?|im internet|online|im netz|google|googel|schau|guck|nach|nachsehen|nachschauen|für mich|ich möchte|ich will|wissen)\\b", RegexOption.IGNORE_CASE)
 /** Placeholders in a letter for the user's own data. */
