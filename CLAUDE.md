@@ -95,3 +95,9 @@
 - **Anklickbare Links** (`ai/LinkText.kt`, Anzeige in `AnswerText`): nur Darstellung, Text und Kopie bleiben unverändert; keine Links in Code (Blöcke, Inline-Code, unfertige Blöcke beim Streaming); Satzzeichen und unpaarige Klammern am Ende gehören nicht zum Link. Tests: `LinkTextTest`.
 - **Website-Reader** (`ai/PageReader.kt`, von `WebLookup` für die ersten zwei DuckDuckGo-Treffer): nur HTTPS, Port 443, keine IP-Adressen/lokalen Namen, Host muss auf öffentliche Adressen auflösen (auch nach Weiterleitung, max. 3, jede geprüft), 5 s Timeout, max. 200 000 Zeichen HTML, Auszug 1 200 Zeichen um die Suchwörter, `<main>/<article>` bevorzugt, Skripte/Menüs/Fußzeilen entfernt, HTML-Entities dekodiert. Tests: `PageReaderTest`.
 - **JavaScript-Prüfung**: auch bei „prüfe/teste/läuft“; ohne Code in der Antwort wird der Code aus der Frage ausgeführt (isolierte `JavaScriptSandbox`).
+
+## Ab 4.11.1 (Test 01.12.2026: KI schickte keine Links)
+- **Websuche nur über den Schalter** (Wunsch des Nutzers): Schalter „Websuche“ an = bei jeder Nachricht wird gesucht, keine Wortregeln mehr (`wantsWeb`). Nur GitHub-/MCP-Werkzeugaufgaben ohne Websuche. Nicht wieder einschränken.
+- **Nachfrage „Schick mir die Links“ / „such nochmal“** (`LINK_FOLLOW`): gesucht wird mit dem Thema der vorherigen Frage.
+- Modell weiß: die App sucht selbst, Links sind anklickbar, Links als vollständige https-Adresse nennen, nie behaupten, es könne nicht suchen/keine Links schicken (`appContext`, `WEB_INTRO`).
+- **Fett** (`ai/MarkText.kt`): `**Text**` wird nur in der Anzeige fett; strenge Regeln, damit `A**B`, `x ** 2`, `2**3`, `***`, Code unverändert bleiben. Kopieren/Vorlesen nutzen den Originaltext. Tests: `MarkTextTest`.

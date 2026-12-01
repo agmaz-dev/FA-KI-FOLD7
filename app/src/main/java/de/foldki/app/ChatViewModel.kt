@@ -141,11 +141,13 @@ private val WEB_STRONG = Regex("aktuell|heute|gestern|morgen|neueste|neuigkeit|n
 /** An explicit search command ("such mal …", "google …", "schau im Internet nach …"). */
 private val SEARCH_CMD = Regex("^(such|google|googel|recherchier)|\\b(such|schau|guck)\\w* (mal )?(im internet|online|im netz|nach)\\b|im internet (nach|suchen|recherchieren)", RegexOption.IGNORE_CASE)
 /** Questions about the AI itself or the chat ("Was ist mit dir los?", "Warum hast du …") – never searched. */
+/** Ab 4.11.1: follow-up that only asks for links/sources/another search – searched with the earlier question's topic. */
+private val LINK_FOLLOW = Regex("\\blinks?\\b|\\bquellen?\\b|\\burl\\b|nochmal such|noch mal such|such\\w* (das |es )?(nochmal|noch mal|genauer|weiter)|genauer such|weitere (angebote|treffer|ergebnisse)", RegexOption.IGNORE_CASE)
 private val ABOUT_AI = Regex("\\b(du|dir|dich|dein\\w*)\\b|\\b(deine|die|eure) antwort|was hast du|vorhin|eben gesagt|oben geschrieben", RegexOption.IGNORE_CASE)
 /** Writing, translating and calculating tasks: the model does them itself, no search. */
 private val OWN_TASK = Regex("^(bitte )?(schreib|formulier|dicht|erfind|übersetz|rechne|korrigier|verbesser|kürz|umformulier)", RegexOption.IGNORE_CASE)
 /** Text in front of web results: the model uses them only if they fit and does not talk about the search. */
-private const val WEB_INTRO = "Suchergebnisse aus dem Internet (nicht automatisch verifiziert). Beantworte die konkrete Nutzerfrage anhand passender Treffer. Bei Produktsuchen prüfe Modell, Chip, RAM und Zustand einzeln; nenne nur Preise, Händler und Verfügbarkeit, die tatsächlich in den Treffern stehen. Erfinde keine Preise, Angebote oder Verfügbarkeit. Unpassende Treffer nicht als passende Angebote ausgeben. Wenn Preise fehlen, sage ausdrücklich, dass keine verifizierten Preise vorliegen. Nenne konkrete passende Fundstellen statt allgemeiner Kaufberatung. Suchtreffer können veraltet sein.\n"
+private const val WEB_INTRO = "Suchergebnisse aus dem Internet (nicht automatisch verifiziert). Beantworte die konkrete Nutzerfrage anhand passender Treffer. Bei Produktsuchen prüfe Modell, Chip, RAM und Zustand einzeln; nenne nur Preise, Händler und Verfügbarkeit, die tatsächlich in den Treffern stehen. Erfinde keine Preise, Angebote oder Verfügbarkeit. Unpassende Treffer nicht als passende Angebote ausgeben. Wenn Preise fehlen, sage ausdrücklich, dass keine verifizierten Preise vorliegen. Nenne konkrete passende Fundstellen statt allgemeiner Kaufberatung und schreibe zu jeder Fundstelle ihren Link (vollständige https-Adresse aus den Treffern) – Links sind für den Nutzer anklickbar. Suchtreffer können veraltet sein.\n"
 /** Filler words removed from a web query. */
 private val FILLER = Regex("\\b(bitte|kannst du|könntest du|kann man|mal|mir|uns|such(e|en)?|im internet|online|im netz|google|googel|schau|guck|nach|nachsehen|nachschauen|für mich|ich möchte|ich will|wissen)\\b", RegexOption.IGNORE_CASE)
 /** Placeholders in a letter for the user's own data. */
@@ -1279,26 +1281,20 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Ab 4.9: is an internet search useful for this question? */
     private fun wantsWeb(prompt: String, docTask: Boolean, hasFiles: Boolean, toolTask: Boolean): Boolean {
-        val p = prompt.trim()
-        return when {
-            p.length < 4 || docTask || hasFiles || toolTask -> false
-            // Ab 4.9.1: one or two words ("jetzt", "und?", "habe ich") are no search question.
-            p.split(Regex("\\s+")).size < 3 && !WEB_STRONG.containsMatchIn(p) -> false
-            SMALL_TALK.containsMatchIn(p) && p.length < 40 -> false
-            PDF_WORD.containsMatchIn(p) || PDF_FOLLOW.containsMatchIn(p) -> false
-            // Ab 4.9.1: clear need for current facts or an explicit search command -> search.
-            WEB_STRONG.containsMatchIn(p) || SEARCH_CMD.containsMatchIn(p) -> true
-            // Questions to the AI itself or about the chat: no search ("Was ist mit dir los?").
-            ABOUT_AI.containsMatchIn(p) -> false
-            OWN_TASK.containsMatchIn(p) -> false
-            else -> true
-        }
+        // Ab 4.11.1 (Wunsch des Nutzers): der Schalter „Websuche“ entscheidet allein – an = bei jeder Nachricht suchen.
+        // Nur GitHub-/MCP-Werkzeugaufgaben laufen über ihren eigenen Weg ohne Websuche.
+        return prompt.isNotBlank() && !toolTask
     }
 
     /** Search words from the question: filler removed; a short follow-up is combined with the earlier question. */
     private fun webQuery(prompt: String, history: List<ChatMessage>): String {
         val earlier = history.dropLast(1).lastOrNull { it.role == Role.USER }?.text.orEmpty()
-        val base = if ((prompt.length < 30 || REFERS_BACK.containsMatchIn(prompt)) && earlier.isNotBlank()) "$earlier $prompt" else prompt
+        val base = when {
+            // Ab 4.11.1: "Schick mir die Links" / "such nochmal" – the topic is in the earlier question.
+            LINK_FOLLOW.containsMatchIn(prompt) && earlier.isNotBlank() && !WEB_STRONG.containsMatchIn(prompt) -> earlier
+            (prompt.length < 30 || REFERS_BACK.containsMatchIn(prompt)) && earlier.isNotBlank() -> "$earlier $prompt"
+            else -> prompt
+        }
         val q = base.replace(FILLER, " ").replace(Regex("[?!.,;:\"„“]"), " ").replace(Regex("\\s+"), " ").trim()
         return q.ifBlank { prompt }.take(100)
     }
@@ -1551,7 +1547,8 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                     .append(". Setze diese Angaben ein, keine Platzhalter wie [Ihr Name].")
             }
             append("\n- genau rechnen: Rechnungen rechnet die App nach.")
-            append("\n- im Internet suchen, wenn der Schalter „Websuche“ an ist (gerade ").append(if (settings.webSearch) "an" else "aus").append(").")
+            if (settings.webSearch) append("\n- im Internet suchen und Webseiten lesen: Die App sucht selbst und gibt dir die Treffer mit Links. Links in deinen Antworten sind für den Nutzer anklickbar – nenne sie als vollständige https-Adresse. Sag nie, du könntest nicht im Internet suchen oder keine Links schicken. Steht keine Suche dabei, sag dem Nutzer, er soll z. B. „such im Internet …“ schreiben.")
+            else append("\n- im Internet suchen, wenn der Nutzer den Schalter „Websuche“ einschaltet (gerade aus).")
             if (settings.githubEnabled && settings.githubToken.isNotBlank()) append("\n- auf GitHub arbeiten (Repos lesen, Code ändern, Builds prüfen), wenn der Nutzer GitHub, ein Repo oder Code erwähnt.")
             if (mcpReady()) append("\n- Werkzeuge vom eigenen Server „").append(settings.mcpName.ifBlank { "MCP" }).append("“ benutzen, wenn der Nutzer Werkzeuge oder den Server erwähnt.")
             append("\n- Antworten vorlesen und Sprache erkennen.")

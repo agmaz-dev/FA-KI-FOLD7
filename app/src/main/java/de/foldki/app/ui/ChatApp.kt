@@ -109,6 +109,7 @@ import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.withLink
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.style.TextDecoration
@@ -975,22 +976,34 @@ private fun Thoughts(text: String, thinking: Boolean, liveCpu: Int, thinkMs: Lon
     }
 }
 
-/** Linkify only the presentation (ab 4.10.2: [de.foldki.app.ai.LinkText]). The model output and the copied text stay unchanged. */
+/** Presentation only (links ab 4.10.2, **bold** ab 4.11.1). The model output and the copied text stay unchanged. */
 @Composable
 private fun AnswerText(color: androidx.compose.ui.graphics.Color, text: String) {
     val linkColor = FK.Accent
     val annotated = remember(text, linkColor) {
         val links = de.foldki.app.ai.LinkText.find(text)
-        if (links.isEmpty()) AnnotatedString(text) else buildAnnotatedString {
+        val bolds = de.foldki.app.ai.MarkText.bold(text)
+        if (links.isEmpty() && bolds.isEmpty()) AnnotatedString(text) else buildAnnotatedString {
             val style = TextLinkStyles(SpanStyle(color = linkColor, textDecoration = TextDecoration.Underline))
-            var last = 0
-            for (r in links) {
-                append(text, last, r.first)
-                val url = text.substring(r.first, r.last + 1)
-                withLink(LinkAnnotation.Url(url, style)) { append(url) }
-                last = r.last + 1
+            // Appends text[from, to) and turns the parts that belong to a link into clickable links.
+            fun plain(from: Int, to: Int) {
+                var p = from
+                for (r in links) {
+                    if (r.last < p || r.first >= to) continue
+                    val s = maxOf(r.first, p); val e = minOf(r.last + 1, to)
+                    if (s > p) append(text, p, s)
+                    withLink(LinkAnnotation.Url(text.substring(r.first, r.last + 1), style)) { append(text, s, e) }
+                    p = e
+                }
+                if (p < to) append(text, p, to)
             }
-            append(text, last, text.length)
+            var pos = 0
+            for (b in bolds) {
+                plain(pos, b.first)
+                withStyle(SpanStyle(fontWeight = FontWeight.SemiBold)) { plain(b.first + 2, b.last - 1) }
+                pos = b.last + 1
+            }
+            plain(pos, text.length)
         }
     }
     SelectionContainer { Text(annotated, fontSize = 15.sp, lineHeight = 22.5.sp, color = color) }
