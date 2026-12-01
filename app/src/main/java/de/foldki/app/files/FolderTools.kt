@@ -175,6 +175,15 @@ class FolderTools(private val context: Context, folders: List<String>, private v
         return head + if (text.length > READ_CHARS) text.take(READ_CHARS) + "\n… (gekürzt, Datei ist länger)" else text
     }
 
+    /** Raw file for uploading elsewhere (name, MIME type, bytes); null if not found, a folder or larger than 50 MB. */
+    fun bytes(path: String): Triple<String, String, ByteArray>? {
+        val (root, entry) = resolve(path) ?: return null
+        if (entry == null || entry.isDir || entry.size > 50L * 1024 * 1024) return null
+        val uri = DocumentsContract.buildDocumentUriUsingTree(root.tree, entry.docId)
+        val data = context.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: return null
+        return Triple(entry.name, entry.mime.ifBlank { "application/octet-stream" }, data)
+    }
+
     /** Text of a Word file (.docx). */
     private fun docx(uri: Uri): String = context.contentResolver.openInputStream(uri)?.let { Docx.text(it) }.orEmpty()
 

@@ -203,7 +203,7 @@ class GemmaGitHubAgent(
             }
             // The real result goes into the error report, so it is visible what the model got.
             de.foldki.app.data.DebugLog.write("Werkzeug $name → " + result.replace("\n", "⏎").take(700))
-            "ERGEBNIS (echte Daten von der App):\n" + GitHubTools.cap(result, if (name == "datei_lesen" || name == "drive_lesen") de.foldki.app.files.FolderTools.READ_CHARS + 300 else if (name == "drive_suche" || name == "drive_liste") 3000 else RESULT_CHARS) +
+            "ERGEBNIS (echte Daten von der App):\n" + GitHubTools.cap(result, if (name == "datei_lesen" || name == "drive_lesen") de.foldki.app.files.FolderTools.READ_CHARS + 300 else if (name.startsWith("drive_")) 3000 else RESULT_CHARS) +
                 "\n\nNutze nur diese Daten. Nächstes Werkzeug oder fertige Antwort auf Deutsch."
         }
         if (steps >= MAX_STEPS) onText("\n(Nach $MAX_STEPS Schritten angehalten – sag „weiter“, dann mache ich weiter.)")

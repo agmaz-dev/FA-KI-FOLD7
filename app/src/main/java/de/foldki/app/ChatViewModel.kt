@@ -1067,7 +1067,11 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                             GemmaGitHubAgent(
                                 fn, if (settings.githubEnabled && (ghTask || !(fileTask || driveTask))) settings.githubToken else "", mcp?.first, mcp?.second.orEmpty(), settings.mcpName,
                                 files = if (settings.sharedFolders.isNotEmpty() && (fileTask || !driveTask)) de.foldki.app.files.FolderTools(getApplication<Application>(), settings.sharedFolders, attachments) else null,
-                                drive = if (settings.driveEnabled && (driveTask || !fileTask)) de.foldki.app.files.DriveTools(getApplication<Application>(), attachments, settings.driveAutoApprove) else null,
+                                drive = if (settings.driveEnabled && (driveTask || !fileTask)) de.foldki.app.files.DriveTools(
+                                    getApplication<Application>(), attachments, settings.driveAutoApprove,
+                                    lastPdf = { lastAnswerPdf(conv.id) },
+                                    folders = if (settings.sharedFolders.isNotEmpty()) de.foldki.app.files.FolderTools(getApplication<Application>(), settings.sharedFolders, attachments) else null,
+                                ) else null,
                             ).run(
                                 baseSystem = systemWithContext(conv.instruction), question = prompt,
                                 onText = { t -> editMessage(conv.id, botMsg.id) { it.copy(text = it.text + t) } },
@@ -1419,6 +1423,18 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     // ---- Google Drive (ab 4.11.1) ----
+    /** The last real answer of a chat as PDF (an existing PDF attachment, otherwise written now) – for uploading to Drive. */
+    private fun lastAnswerPdf(convId: String): Pair<String, java.io.File>? {
+        val conv = _ui.value.conversations.firstOrNull { it.id == convId } ?: return null
+        val ans = conv.messages.dropLast(1).lastOrNull { m ->
+            m.role == Role.ASSISTANT && !m.isError && m.text.isNotBlank() && !m.text.startsWith(PDF_REPLY) && !m.text.trimStart().startsWith("☁")
+        } ?: return null
+        ans.attachments.lastOrNull { it.mime == "application/pdf" && java.io.File(it.path).isFile }?.let { return it.name to java.io.File(it.path) }
+        val doc = DocumentParser.parse(ans.text).document ?: DocumentParser.display(appExtrasRemoved(ans.text))
+        val name = de.foldki.app.export.PdfExporter.fileName(doc)
+        return runCatching { name to de.foldki.app.export.PdfExporter.writeToCache(getApplication<Application>(), pdfText(doc), name, activeSignature()) }.getOrNull()
+    }
+
     /** Drive task: Google Drive is named, or the chat already works with the Drive tools. */
     private fun isDriveTask(prompt: String, history: List<ChatMessage>): Boolean {
         if (DRIVE_WORDS.containsMatchIn(prompt)) return true

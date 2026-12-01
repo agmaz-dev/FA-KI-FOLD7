@@ -24,7 +24,15 @@ import java.util.concurrent.TimeUnit
  * Needs an OAuth client of type "Android" in the user's Google Cloud project (package de.foldki.app + SHA-1 of the
  * sideload key) – without it Google refuses the sign-in.
  */
-class DriveTools(private val context: Context, private val attachments: Attachments, private val autoApprove: Boolean = false) {
+class DriveTools(
+    private val context: Context,
+    private val attachments: Attachments,
+    private val autoApprove: Boolean = false,
+    /** The last answer of the chat as PDF (name, file) – for "drive_hochladen" with quelle = "letzte_pdf". */
+    private val lastPdf: (() -> Pair<String, File>?)? = null,
+    /** Shared phone folders – for "drive_hochladen" with a phone path. */
+    private val folders: FolderTools? = null,
+) {
     class AuthNeeded : Exception("Google Drive ist nicht verbunden. Bitte unter Einstellungen → Werkzeuge → Google Drive auf „Verbinden“ tippen.")
 
     companion object {
@@ -47,8 +55,17 @@ class DriveTools(private val context: Context, private val attachments: Attachme
             "drive_verschieben (id, ordner_id)" to "verschiebt eine Datei in einen Ordner (mit Freigabe)",
             "drive_ordner_erstellen (name, ordner_id?)" to "legt einen neuen Ordner an (mit Freigabe)",
             "drive_loeschen (id)" to "legt eine Datei oder einen Ordner in den Papierkorb (30 Tage wiederherstellbar)",
+            "drive_kopieren (id, name?, ordner_id?)" to "kopiert eine Datei",
+            "drive_hochladen (quelle, ordner_id?, name?)" to "lädt hoch: quelle=\"letzte_pdf\" (letzte Antwort als PDF) oder ein Pfad aus den Handy-Ordnern",
+            "drive_teilen (id, email, rolle?)" to "teilt mit einer E-Mail-Adresse; rolle = leser, kommentator oder bearbeiter",
+            "drive_freigaben (id)" to "zeigt, mit wem eine Datei geteilt ist",
+            "drive_freigabe_entfernen (id, freigabe_id)" to "nimmt eine Freigabe zurück",
+            "drive_zuletzt" to "zeigt die zuletzt geänderten Dateien",
+            "drive_versionen (id)" to "zeigt ältere Versionen einer Datei",
+            "drive_geteilte_ablagen" to "listet geteilte Ablagen (Team-Drives); deren id geht als ordner_id",
         )
-        val WRITE = setOf("drive_umbenennen", "drive_schreiben", "drive_aktualisieren", "drive_verschieben", "drive_ordner_erstellen", "drive_loeschen")
+        val WRITE = setOf("drive_umbenennen", "drive_schreiben", "drive_aktualisieren", "drive_verschieben", "drive_ordner_erstellen", "drive_loeschen",
+            "drive_kopieren", "drive_hochladen", "drive_teilen", "drive_freigabe_entfernen")
 
         fun request(): AuthorizationRequest = AuthorizationRequest.builder().setRequestedScopes(listOf(Scope(SCOPE))).build()
 
@@ -65,7 +82,7 @@ class DriveTools(private val context: Context, private val attachments: Attachme
 
     private fun http(method: String, url: String, body: okhttp3.RequestBody? = null): okhttp3.Response {
         val req = Request.Builder().url(url).header("Authorization", "Bearer ${token()}")
-            .method(method, body ?: if (method == "GET") null else "".toRequestBody(JSON_TYPE)).build()
+            .method(method, body ?: if (method == "GET" || method == "DELETE") null else "".toRequestBody(JSON_TYPE)).build()
         return client.newCall(req).execute()
     }
 
@@ -97,6 +114,10 @@ class DriveTools(private val context: Context, private val attachments: Attachme
             "drive_suche" -> { val b = call.optString("begriff"); onText("☁ Drive-Suche: $b\n"); search(b, call.optBoolean("nur_pdf")) }
             "drive_liste" -> { onText("☁ Drive-Ordner ansehen\n"); list(call.optString("ordner_id").ifBlank { "root" }) }
             "drive_lesen" -> { onText("☁ Drive: Datei lesen\n"); read(call.optString("id")) }
+            "drive_zuletzt" -> { onText("☁ Drive: zuletzt geändert\n"); recent() }
+            "drive_freigaben" -> { onText("☁ Drive: Freigaben ansehen\n"); permissions(call.optString("id")) }
+            "drive_versionen" -> { onText("☁ Drive: Versionen ansehen\n"); revisions(call.optString("id")) }
+            "drive_geteilte_ablagen" -> { onText("☁ Drive: geteilte Ablagen\n"); sharedDrives() }
             else -> "Fehler: Werkzeug \"$name\" gibt es nicht."
         }
     } catch (e: AuthNeeded) {
@@ -113,10 +134,10 @@ class DriveTools(private val context: Context, private val attachments: Attachme
         return "- ${f.optString("name")}  ($kind, $date, id: ${f.optString("id")})"
     }
 
-    private fun files(query: String, order: Boolean): JSONArray {
+    private fun files(query: String, order: Boolean, orderBy: String = "folder,modifiedTime desc"): JSONArray {
         val url = "$API/files?pageSize=30&supportsAllDrives=true&includeItemsFromAllDrives=true" +
-            "&fields=" + enc("files(id,name,mimeType,modifiedTime,size)") + "&q=" + enc(query) +
-            (if (order) "&orderBy=" + enc("folder,modifiedTime desc") else "")
+            "&corpora=allDrives&fields=" + enc("files(id,name,mimeType,modifiedTime,size)") + "&q=" + enc(query) +
+            (if (order || orderBy != "folder,modifiedTime desc") "&orderBy=" + enc(orderBy) else "")
         return JSONObject(text("GET", url)).optJSONArray("files") ?: JSONArray()
     }
 
@@ -138,6 +159,56 @@ class DriveTools(private val context: Context, private val attachments: Attachme
         return buildString {
             append("Inhalt (").append(a.length()).append(" Einträge, Ordner zuerst, dann neueste):\n")
             for (i in 0 until a.length()) append(line(a.getJSONObject(i))).append('\n')
+        }
+    }
+
+    private fun recent(): String {
+        val a = files("trashed = false and mimeType != '$FOLDER'", order = false, orderBy = "modifiedTime desc")
+        if (a.length() == 0) return "Keine Dateien gefunden."
+        return buildString {
+            append("Zuletzt geänderte Dateien:\n")
+            for (i in 0 until a.length()) append(line(a.getJSONObject(i))).append('\n')
+        }
+    }
+
+    private fun permissions(id: String): String {
+        if (id.isBlank()) return "Fehler: \"id\" fehlt."
+        val a = JSONObject(text("GET", "$API/files/${enc(id)}/permissions?supportsAllDrives=true&fields=" +
+            enc("permissions(id,type,role,emailAddress,displayName,domain)"))).optJSONArray("permissions") ?: JSONArray()
+        if (a.length() == 0) return "Keine Freigaben."
+        return buildString {
+            append("Freigaben:\n")
+            for (i in 0 until a.length()) {
+                val p = a.getJSONObject(i)
+                val who = p.optString("emailAddress").ifBlank { p.optString("displayName").ifBlank { if (p.optString("type") == "anyone") "jeder mit dem Link" else p.optString("domain") } }
+                val role = when (p.optString("role")) { "owner" -> "Eigentümer"; "writer" -> "Bearbeiter"; "commenter" -> "Kommentator"; "reader" -> "Leser"; else -> p.optString("role") }
+                append("- ").append(who).append(": ").append(role).append(" (freigabe_id: ").append(p.optString("id")).append(")\n")
+            }
+        }
+    }
+
+    private fun revisions(id: String): String {
+        if (id.isBlank()) return "Fehler: \"id\" fehlt."
+        val a = JSONObject(text("GET", "$API/files/${enc(id)}/revisions?fields=" +
+            enc("revisions(id,modifiedTime,size,lastModifyingUser(displayName))"))).optJSONArray("revisions") ?: JSONArray()
+        if (a.length() == 0) return "Keine älteren Versionen (oder der Dateityp hat keine)."
+        return buildString {
+            append(a.length()).append(" Versionen (älteste zuerst):\n")
+            for (i in 0 until a.length()) {
+                val r = a.getJSONObject(i)
+                append("- ").append(r.optString("modifiedTime").take(16).replace('T', ' '))
+                r.optJSONObject("lastModifyingUser")?.optString("displayName")?.takeIf { it.isNotBlank() }?.let { append(" von ").append(it) }
+                append(" (version_id: ").append(r.optString("id")).append(")\n")
+            }
+        }
+    }
+
+    private fun sharedDrives(): String {
+        val a = JSONObject(text("GET", "$API/drives?pageSize=50&fields=" + enc("drives(id,name)"))).optJSONArray("drives") ?: JSONArray()
+        if (a.length() == 0) return "Keine geteilten Ablagen."
+        return buildString {
+            append("Geteilte Ablagen:\n")
+            for (i in 0 until a.length()) { val d = a.getJSONObject(i); append("- ").append(d.optString("name")).append(" (id: ").append(d.optString("id")).append(")\n") }
         }
     }
 
@@ -184,6 +255,10 @@ class DriveTools(private val context: Context, private val attachments: Attachme
         "drive_schreiben" -> "Drive: neue Datei „${c.optString("name")}“" to c.optString("inhalt").take(4000)
         "drive_aktualisieren" -> "Drive: Inhalt ersetzen" to "Datei-ID: ${c.optString("id")}\n\n" + c.optString("inhalt").take(4000)
         "drive_verschieben" -> "Drive: verschieben" to "Datei-ID: ${c.optString("id")}\nZiel-Ordner-ID: ${c.optString("ordner_id")}"
+        "drive_kopieren" -> "Drive: kopieren" to "Datei-ID: ${c.optString("id")}\nNeuer Name: ${c.optString("name").ifBlank { "(Kopie)" }}"
+        "drive_hochladen" -> "Drive: hochladen" to "Quelle: ${c.optString("quelle")}\nZiel-Ordner: ${c.optString("ordner_id").ifBlank { "Meine Ablage" }}"
+        "drive_teilen" -> "Drive: teilen mit ${c.optString("email")}" to "Datei-ID: ${c.optString("id")}\nRolle: ${c.optString("rolle").ifBlank { "leser" }}"
+        "drive_freigabe_entfernen" -> "Drive: Freigabe entfernen" to "Datei-ID: ${c.optString("id")}\nFreigabe-ID: ${c.optString("freigabe_id")}"
         "drive_loeschen" -> "Drive: in den Papierkorb" to "Datei-/Ordner-ID: ${c.optString("id")}\n(30 Tage im Papierkorb wiederherstellbar)"
         else -> "Drive: neuer Ordner „${c.optString("name")}“" to "im Ordner: ${c.optString("ordner_id").ifBlank { "Meine Ablage" }}"
     }
@@ -218,6 +293,26 @@ class DriveTools(private val context: Context, private val attachments: Attachme
                 val r = JSONObject(text("POST", "$UPLOAD?uploadType=multipart&supportsAllDrives=true&fields=id,name", multipart(meta, c.optString("inhalt"))))
                 "Datei „${r.optString("name")}“ angelegt (id: ${r.optString("id")})."
             }
+            "drive_kopieren" -> {
+                val meta = JSONObject()
+                c.optString("name").takeIf { it.isNotBlank() }?.let { meta.put("name", it) }
+                c.optString("ordner_id").takeIf { it.isNotBlank() }?.let { meta.put("parents", JSONArray().put(it)) }
+                val r = JSONObject(text("POST", "$API/files/${enc(id)}/copy?supportsAllDrives=true&fields=id,name", meta.toString().toRequestBody(JSON_TYPE)))
+                "Kopie „${r.optString("name")}“ angelegt (id: ${r.optString("id")})."
+            }
+            "drive_hochladen" -> upload(c)
+            "drive_teilen" -> {
+                val email = c.optString("email").ifBlank { return "Fehler: \"email\" fehlt." }
+                val role = when (c.optString("rolle").lowercase()) { "bearbeiter", "writer", "schreiben" -> "writer"; "kommentator", "commenter" -> "commenter"; else -> "reader" }
+                text("POST", "$API/files/${enc(id)}/permissions?supportsAllDrives=true&sendNotificationEmail=true",
+                    JSONObject().put("type", "user").put("role", role).put("emailAddress", email).toString().toRequestBody(JSON_TYPE))
+                "Geteilt mit $email (" + when (role) { "writer" -> "Bearbeiter"; "commenter" -> "Kommentator"; else -> "Leser" } + ")."
+            }
+            "drive_freigabe_entfernen" -> {
+                val pid = c.optString("freigabe_id").ifBlank { return "Fehler: \"freigabe_id\" fehlt (erst drive_freigaben)." }
+                text("DELETE", "$API/files/${enc(id)}/permissions/${enc(pid)}?supportsAllDrives=true")
+                "Freigabe entfernt."
+            }
             "drive_loeschen" -> {
                 val r = JSONObject(text("PATCH", "$API/files/${enc(id)}?supportsAllDrives=true&fields=id,name",
                     JSONObject().put("trashed", true).toString().toRequestBody(JSON_TYPE)))
@@ -230,6 +325,26 @@ class DriveTools(private val context: Context, private val attachments: Attachme
             }
             else -> "Fehler: Werkzeug \"$name\" gibt es nicht."
         }
+    }
+
+    /** Uploads the last answer as PDF ("letzte_pdf") or a file from the shared phone folders. */
+    private fun upload(c: JSONObject): String {
+        val source = c.optString("quelle").trim()
+        val (fileName, mime, bytes) = if (source.isBlank() || source.equals("letzte_pdf", true) || source.contains("letzte", true)) {
+            val (n, f) = lastPdf?.invoke() ?: return "Fehler: Im Chat gibt es keine Antwort, aus der ich eine PDF machen kann."
+            Triple(n, "application/pdf", f.readBytes())
+        } else {
+            val ft = folders ?: return "Fehler: Es sind keine Handy-Ordner freigegeben."
+            ft.bytes(source) ?: return "Nicht gefunden in den Handy-Ordnern: $source"
+        }
+        val meta = JSONObject().put("name", c.optString("name").ifBlank { fileName })
+        c.optString("ordner_id").takeIf { it.isNotBlank() }?.let { meta.put("parents", JSONArray().put(it)) }
+        val body = okhttp3.MultipartBody.Builder().setType("multipart/related".toMediaType())
+            .addPart(meta.toString().toRequestBody(JSON_TYPE))
+            .addPart(bytes.toRequestBody(mime.toMediaType()))
+            .build()
+        val r = JSONObject(text("POST", "$UPLOAD?uploadType=multipart&supportsAllDrives=true&fields=id,name", body))
+        return "Hochgeladen: „${r.optString("name")}“ (id: ${r.optString("id")})."
     }
 
     private fun multipart(meta: JSONObject, content: String): okhttp3.RequestBody {
