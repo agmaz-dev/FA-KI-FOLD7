@@ -15,7 +15,10 @@ val npuNdk: String? = providers.gradleProperty("foldki.ndk").orNull?.takeIf { it
 
 android {
     namespace = "de.foldki.app"
-    compileSdk = 37
+    // Compose 1.13 needs API 37.1+; 37.2 = newest level AGP 9.5 supports (minor SDK levels, AGP 9 syntax).
+    compileSdk {
+        version = release(37) { minorApiLevel = 2 }
+    }
     npuNdk?.let { ndkVersion = it }
 
     defaultConfig {

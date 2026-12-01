@@ -84,7 +84,7 @@
 
 ## Build-Regeln (ab 4.11.0, 01.12.2026) – nicht ändern ohne Grund
 - **LiteRT-LM bleibt `0.20.0`** (Gemma 4 E4B). Nie auf 0.18/0.19 zurück.
-- Werkzeuge (Stand 01.12.2026, jeweils neueste stabile Version): **Gradle 9.9.3, AGP 9.5.3, Kotlin 2.4.21 (eingebautes Kotlin von AGP 9, kein `org.jetbrains.kotlin.android`), JDK 25, Java/Kotlin-Ziel 25**, compileSdk 37, Compose BOM 2026.11.01. Workflow `java-version: "25"`.
+- Werkzeuge (Stand 01.12.2026, jeweils neueste stabile Version): **Gradle 9.9.3, AGP 9.5.3, Kotlin 2.4.21 (eingebautes Kotlin von AGP 9, kein `org.jetbrains.kotlin.android`), JDK 25, Java/Kotlin-Ziel 25**, compileSdk 37.2 (`release(37) { minorApiLevel = 2 }`, Compose 1.13 verlangt ≥ 37.1), Compose BOM 2026.11.01; AGP 9 legt Unit-Tests nur für `testBuildType` an → `testBuildType = "release"`. Workflow `java-version: "25"`.
 - `jvmTarget` kommt bei eingebautem Kotlin aus `compileOptions.targetCompatibility` – kein eigener `kotlin { }`-Block.
 - `litertlm-android-0.20.0` enthält Java-25-Klassen (class file 69). Das D8 von AGP 9.5 kann das selbst; der frühere R8-8.13.25-Override in `settings.gradle.kts` (nötig mit AGP 8.10) ist entfernt. Mit AGP 8.x bräuchte man ihn wieder.
 - **targetSdk bleibt vorerst 36**: Mit 37 verlangt Android 17 die Laufzeit-Berechtigung `ACCESS_LOCAL_NETWORK` für Verbindungen ins WLAN – ohne Abfrage in der App ginge der PC-Server (LM Studio/Ollama) nicht mehr. Erst Berechtigung einbauen, dann 37.
