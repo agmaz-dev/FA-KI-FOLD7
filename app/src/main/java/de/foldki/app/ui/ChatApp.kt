@@ -976,34 +976,23 @@ private fun Thoughts(text: String, thinking: Boolean, liveCpu: Int, thinkMs: Lon
     }
 }
 
-/** Presentation only (links ab 4.10.2, **bold** ab 4.11.1). The model output and the copied text stay unchanged. */
+/** Presentation only ([Name](https://…) as short clickable name, bare links, **bold** – ab 4.11.1, [de.foldki.app.ai.RichText]).
+ * The model output and the copied text stay unchanged. */
 @Composable
 private fun AnswerText(color: androidx.compose.ui.graphics.Color, text: String) {
     val linkColor = FK.Accent
     val annotated = remember(text, linkColor) {
-        val links = de.foldki.app.ai.LinkText.find(text)
-        val bolds = de.foldki.app.ai.MarkText.bold(text)
-        if (links.isEmpty() && bolds.isEmpty()) AnnotatedString(text) else buildAnnotatedString {
+        val pieces = de.foldki.app.ai.RichText.pieces(text)
+        if (pieces.size == 1 && pieces[0].url == null && !pieces[0].bold) AnnotatedString(text) else buildAnnotatedString {
             val style = TextLinkStyles(SpanStyle(color = linkColor, textDecoration = TextDecoration.Underline))
-            // Appends text[from, to) and turns the parts that belong to a link into clickable links.
-            fun plain(from: Int, to: Int) {
-                var p = from
-                for (r in links) {
-                    if (r.last < p || r.first >= to) continue
-                    val s = maxOf(r.first, p); val e = minOf(r.last + 1, to)
-                    if (s > p) append(text, p, s)
-                    withLink(LinkAnnotation.Url(text.substring(r.first, r.last + 1), style)) { append(text, s, e) }
-                    p = e
+            for (p in pieces) {
+                val weight = if (p.bold) FontWeight.SemiBold else null
+                when {
+                    p.url != null -> withLink(LinkAnnotation.Url(p.url, style)) { withStyle(SpanStyle(fontWeight = weight)) { append(p.text) } }
+                    p.bold -> withStyle(SpanStyle(fontWeight = FontWeight.SemiBold)) { append(p.text) }
+                    else -> append(p.text)
                 }
-                if (p < to) append(text, p, to)
             }
-            var pos = 0
-            for (b in bolds) {
-                plain(pos, b.first)
-                withStyle(SpanStyle(fontWeight = FontWeight.SemiBold)) { plain(b.first + 2, b.last - 1) }
-                pos = b.last + 1
-            }
-            plain(pos, text.length)
         }
     }
     SelectionContainer { Text(annotated, fontSize = 15.sp, lineHeight = 22.5.sp, color = color) }

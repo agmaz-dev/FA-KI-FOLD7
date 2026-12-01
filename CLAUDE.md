@@ -100,4 +100,5 @@
 - **Websuche nur über den Schalter** (Wunsch des Nutzers): Schalter „Websuche“ an = bei jeder Nachricht wird gesucht, keine Wortregeln mehr (`wantsWeb`). Nur GitHub-/MCP-Werkzeugaufgaben ohne Websuche. Nicht wieder einschränken.
 - **Nachfrage „Schick mir die Links“ / „such nochmal“** (`LINK_FOLLOW`): gesucht wird mit dem Thema der vorherigen Frage.
 - Modell weiß: die App sucht selbst, Links sind anklickbar, Links als vollständige https-Adresse nennen, nie behaupten, es könne nicht suchen/keine Links schicken (`appContext`, `WEB_INTRO`).
+- **Links wie bei Claude** (`ai/RichText.kt`, Anzeige `AnswerText`): `[Name](https://…)` erscheint als kurzer, anklickbarer Name (blau, unterstrichen); „Quellen:“ wird als `• [Titel](Link)` geschrieben (`RichText.sourceLine`), das Modell soll Links ebenso schreiben. Vorlesen ohne Adressen und ohne Quellenliste (`RichText.spoken`). Tests: `RichTextTest`.
 - **Fett** (`ai/MarkText.kt`): `**Text**` wird nur in der Anzeige fett; strenge Regeln, damit `A**B`, `x ** 2`, `2**3`, `***`, Code unverändert bleiben. Kopieren/Vorlesen nutzen den Originaltext. Tests: `MarkTextTest`.

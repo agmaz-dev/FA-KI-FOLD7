@@ -147,7 +147,7 @@ private val ABOUT_AI = Regex("\\b(du|dir|dich|dein\\w*)\\b|\\b(deine|die|eure) a
 /** Writing, translating and calculating tasks: the model does them itself, no search. */
 private val OWN_TASK = Regex("^(bitte )?(schreib|formulier|dicht|erfind|übersetz|rechne|korrigier|verbesser|kürz|umformulier)", RegexOption.IGNORE_CASE)
 /** Text in front of web results: the model uses them only if they fit and does not talk about the search. */
-private const val WEB_INTRO = "Suchergebnisse aus dem Internet (nicht automatisch verifiziert). Beantworte die konkrete Nutzerfrage anhand passender Treffer. Bei Produktsuchen prüfe Modell, Chip, RAM und Zustand einzeln; nenne nur Preise, Händler und Verfügbarkeit, die tatsächlich in den Treffern stehen. Erfinde keine Preise, Angebote oder Verfügbarkeit. Unpassende Treffer nicht als passende Angebote ausgeben. Wenn Preise fehlen, sage ausdrücklich, dass keine verifizierten Preise vorliegen. Nenne konkrete passende Fundstellen statt allgemeiner Kaufberatung und schreibe zu jeder Fundstelle ihren Link (vollständige https-Adresse aus den Treffern) – Links sind für den Nutzer anklickbar. Suchtreffer können veraltet sein.\n"
+private const val WEB_INTRO = "Suchergebnisse aus dem Internet (nicht automatisch verifiziert). Beantworte die konkrete Nutzerfrage anhand passender Treffer. Bei Produktsuchen prüfe Modell, Chip, RAM und Zustand einzeln; nenne nur Preise, Händler und Verfügbarkeit, die tatsächlich in den Treffern stehen. Erfinde keine Preise, Angebote oder Verfügbarkeit. Unpassende Treffer nicht als passende Angebote ausgeben. Wenn Preise fehlen, sage ausdrücklich, dass keine verifizierten Preise vorliegen. Nenne konkrete passende Fundstellen statt allgemeiner Kaufberatung und schreibe zu jeder Fundstelle ihren Link als [Name](https-Adresse aus den Treffern) – Links sind für den Nutzer anklickbar. Suchtreffer können veraltet sein.\n"
 /** Filler words removed from a web query. */
 private val FILLER = Regex("\\b(bitte|kannst du|könntest du|kann man|mal|mir|uns|such(e|en)?|im internet|online|im netz|google|googel|schau|guck|nach|nachsehen|nachschauen|für mich|ich möchte|ich will|wissen)\\b", RegexOption.IGNORE_CASE)
 /** Placeholders in a letter for the user's own data. */
@@ -1188,7 +1188,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                         " · Kopie identisch=" + (end.answer == DocumentParser.copyText(finalText))
                 )
                 if (web && lastSources.isNotEmpty() && finalText.isNotBlank())
-                    finalText += "\n\nQuellen:\n" + lastSources.take(5).joinToString("\n") { (t, u) -> "• $t – $u" }
+                    finalText += "\n\nQuellen:\n" + lastSources.take(5).joinToString("\n") { (t, u) -> de.foldki.app.ai.RichText.sourceLine(t, u) }
                 if (!exact && !diagnostic && !voice && de.foldki.app.ai.LocalCodeRunner.requested(prompt)) {
                     // The model's (corrected) code first; otherwise the user's own code from the question (ab 4.10.2).
                     (de.foldki.app.ai.LocalCodeRunner.extract(finalText) ?: de.foldki.app.ai.LocalCodeRunner.extract(prompt))?.let { source ->
@@ -1249,7 +1249,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                 if (finished && letters) attachDocumentPdf(conv.id, botMsg.id, wantsLetter, openPreview = !voice)
                 // "Antworten automatisch vorlesen" (page Stimmen); in voice mode the overlay speaks itself.
                 if (finished && !voice && settings.autoSpeak && this@ChatViewModel.voice.canSpeak) {
-                    answer?.text?.takeIf { it.isNotBlank() }?.let { this@ChatViewModel.voice.speak(DocumentParser.spoken(it)) }
+                    answer?.text?.takeIf { it.isNotBlank() }?.let { this@ChatViewModel.voice.speak(DocumentParser.spoken(de.foldki.app.ai.RichText.spoken(it))) }
                 }
                 // Only the still-current job may end "generating" (a stopped job must not end the next one).
                 if (job == null || job === coroutineContext[Job]) _ui.update { it.copy(generating = false, thinking = false, liveCpu = -1) }
@@ -1547,7 +1547,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                     .append(". Setze diese Angaben ein, keine Platzhalter wie [Ihr Name].")
             }
             append("\n- genau rechnen: Rechnungen rechnet die App nach.")
-            if (settings.webSearch) append("\n- im Internet suchen und Webseiten lesen: Die App sucht selbst und gibt dir die Treffer mit Links. Links in deinen Antworten sind für den Nutzer anklickbar – nenne sie als vollständige https-Adresse. Sag nie, du könntest nicht im Internet suchen oder keine Links schicken. Steht keine Suche dabei, sag dem Nutzer, er soll z. B. „such im Internet …“ schreiben.")
+            if (settings.webSearch) append("\n- im Internet suchen und Webseiten lesen: Die App sucht selbst und gibt dir die Treffer mit Links. Links in deinen Antworten sind für den Nutzer anklickbar – schreibe sie als [Name](https://vollständige-adresse), z. B. [idealo](https://www.idealo.de/…). Sag nie, du könntest nicht im Internet suchen oder keine Links schicken. Steht keine Suche dabei, sag dem Nutzer, er soll z. B. „such im Internet …“ schreiben.")
             else append("\n- im Internet suchen, wenn der Nutzer den Schalter „Websuche“ einschaltet (gerade aus).")
             if (settings.githubEnabled && settings.githubToken.isNotBlank()) append("\n- auf GitHub arbeiten (Repos lesen, Code ändern, Builds prüfen), wenn der Nutzer GitHub, ein Repo oder Code erwähnt.")
             if (mcpReady()) append("\n- Werkzeuge vom eigenen Server „").append(settings.mcpName.ifBlank { "MCP" }).append("“ benutzen, wenn der Nutzer Werkzeuge oder den Server erwähnt.")
